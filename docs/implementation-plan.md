@@ -45,8 +45,10 @@ The origin idea, end to end, on all three platforms.
    `l10n` from the first string (R-904).
 2. **ClaudeCli** — executable resolution (R-700), capability probe (§9 of the contract), argv-only
    spawn (R-610), invocation logging (R-501), `agents --json` parser with defensive field handling.
-3. **SessionFileStore** — front-matter parse, field allowlist, compatibility modes (R-210…R-212),
-   surgical write-back + CAS (R-220, R-221), property tests **before** anything writes real files.
+3. **SessionFileStore** — read the id from line 1 (R-200, R-201), accepted-content rules
+   (R-210…R-213), first-line write-back + CAS (R-220, R-221), property tests **before** anything writes
+   real files. This is now roughly a day's work and no dependencies, where the front-matter format was
+   several days and a parser.
 4. **SessionRegistry + `derive()`** — pure state derivation with the full cross-product test (R-304).
 5. **Dispatch + binding** — `--bg`, identity resolution (R-222), `RESOLVE_TIMEOUT`/`DISPATCH_FAILED`
    handling, idempotence per file (R-113).
@@ -61,7 +63,7 @@ The origin idea, end to end, on all three platforms.
 10. **File operations** — rename/move (R-140), delete with `stopOnDelete` (R-142), activation
     reconciliation (R-143).
 
-**Exit criteria:** R-100…R-163, R-203…R-232, R-300…R-304, R-500…R-511 implemented and tested; §10.3
+**Exit criteria:** R-100…R-163, R-200…R-231, R-300…R-304, R-500…R-511 implemented and tested; §10.3
 budgets measured on a 50-file workspace; the R-130 gate green on three platforms.
 
 ### M2 — Cockpit (v1.0, Marketplace)
@@ -91,10 +93,10 @@ phantom-state bug.
 ### M3 — Transcript & tasks (v1.1)
 
 Read-only transcript viewer over `~/.claude/projects/<mangled>/<uuid>.jsonl` (turns, tool calls,
-sidechains, `usage`; `Open With → Transcript`) · `dispatchBodyOnCreate` task-file semantics with the
-consent flow (R-630) · Send selection / file reference to session · committed templates
-(`.claude/session-templates/*.session`, R-232) · title sync from transcript `ai-title` records ·
-stale-session diagnostic (open question 1) · `history:` of prior conversation ids (open question 2).
+sidechains, `usage`; `Open With → Transcript`) · `Sessions: Send Selection` and send-file-reference ·
+a row detail line from transcript `ai-title` records · the stale-session diagnostic (open question 1) ·
+listing every transcript for a folder, which replaces the retired per-file conversation history (open
+question 2).
 
 ### M4 — Power features (v1.2+)
 
@@ -129,10 +131,11 @@ Scenarios to cover, each mapped to requirement ids:
 | Malformed JSON | Same as above, never a crash |
 | `daemon status` = not running, no jobs | **No warning** (R-511) |
 | File edited during dispatch | CAS retry then `FILE_CONFLICT` (R-221) |
-| File with comments/CRLF/BOM/unknown keys | Byte-preserving write-back (R-220, R-204) |
-| `permissionMode: bypassPermissions` in file | Gated, modal confirm, never `--dangerously-*` (R-620, R-621) |
-| `env: {ANTHROPIC_API_KEY: …}` in file | Dropped, diagnostic, redacted in logs (R-622, R-641) |
-| `cwd: ../../..` traversal | Rejected (R-117) |
+| CRLF / BOM / no trailing newline / inert notes below line 1 | Byte-preserving first-line write-back (R-220, R-213) |
+| First line is `id: 7c5dcf5d`, a bare UUID, or `  7c5dcf5d  ` | All accepted; written back canonically (R-201, R-211) |
+| First line is prose, or YAML front matter from an earlier draft | `FILE_UNPARSEABLE`, opened as text, never destroyed, never dispatched from (R-212, R-613). No migration path is needed — the front-matter format never shipped |
+| `defaults.permissionMode: bypassPermissions` in settings | Confirmed once per workspace; `--dangerously-*` never passed (R-621, R-622) |
+| A file containing `model:` / `env:` / `permissionMode:` below line 1 | Completely ignored: no flag, no env, no diagnostic-driven change in dispatch (R-200, R-213) |
 
 ### Real-CLI integration
 
@@ -176,7 +179,8 @@ rather than by users. A failure files an issue automatically with the offending 
 | Two attach clients misbehave (S-1) | Unknown | Medium | Lock + Peek-first default until measured |
 | Terminal restoration is unreliable (S-2) | Medium | Low | Re-attach on activation; `attach` is idempotent |
 | Poll cost degrades UX on slow machines | Medium | Medium | Watch-triggered polling, adaptive cadence, ≥2 s floor, unfocused pause |
-| Malicious `.session` in a cloned repo | Low | High | Trust model, field allowlist, dangerous-field gating, prompt dispatch off by default |
+| Malicious `.session` in a cloned repo | Low | **Low** (was High) | The file is an id, not a capability: nothing in it configures a session and no prompt can be dispatched from it. Worst case is a dangling id that waits (R-200, R-613, R-630) |
+| Losing exact history when a job is `rm`'d, now that the conversation UUID isn't stored | Medium | Low | Prefix lookup in the folder's transcripts, falling back to a transcript quick-pick (R-202); transcripts persist after the job ends 📄 |
 | Trademark / branding objection | Low | Medium | R-723: unofficial naming, no logos, explicit disclaimer |
 | Scope creep into a chat UI | Medium | Medium | §2.3 non-goals are normative; the terminal stays the surface |
 

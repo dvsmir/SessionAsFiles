@@ -37,7 +37,7 @@ problem is solved by the CLI's supervisor (contract B-1…B-9), so everything he
 | Component | Responsibility | Must not |
 | --- | --- | --- |
 | **ClaudeCli** | Resolve the executable, capability-probe, spawn argv arrays, parse `agents --json`, log every invocation | Build shell strings; touch the filesystem state tree |
-| **SessionFileStore** | Parse front matter, validate fields against the allowlist, surgical write-back with CAS | Reorder or reformat user content |
+| **SessionFileStore** | Read the id from line 1, replace line 1 on write with CAS | Parse, interpret or transmit anything after line 1 |
 | **SessionRegistry** | Own the map *file URI → binding + derived state*; emit change events; reconcile files against jobs; hold orphans | Spawn processes or render UI |
 | **StatusPoller** | Adaptive cadence, single in-flight poll, filesystem watch trigger, backoff | Derive state from Tier 2 files |
 | **AttachmentManager** | Create/reveal/dispose terminals, cross-window attach locks, reload restoration | Write to a session's stdin unbidden |
@@ -51,9 +51,9 @@ problem is solved by the CLI's supervisor (contract B-1…B-9), so everything he
 
 ## 2. Custom editor → terminal handoff
 
-`*.session` is claimed by a `CustomTextEditorProvider` with `priority: "default"` (R-100), so opening
-a file never shows YAML by accident. The custom editor is *not* a terminal host — VS Code cannot embed
-a terminal in a webview — so the provider is a **placeholder that hands off**:
+`*.session` is claimed by a `CustomTextEditorProvider` with `priority: "default"` (R-100), so opening a
+file starts a session rather than showing you its id. The custom editor is *not* a terminal host — VS
+Code cannot embed a terminal in a webview — so the provider is a **placeholder that hands off**:
 
 1. Render the placeholder webview: file name, resolved cwd, the exact argv about to run, Cancel.
 2. Resolve the file to a job (§3).
@@ -66,7 +66,8 @@ The user sees one tab that becomes a live session. Consequences accepted:
   a dirty editor. Reopening the file re-runs step 1–4 and reveals the existing terminal (R-130).
 - Terminal icons are immutable after creation, so state colour on the tab is a snapshot; live state
   lives in the Explorer badge, tree and status bar (R-122).
-- `Open With → Text Editor` and `Sessions: Edit Session File` always reach the raw YAML (R-100).
+- `Open With → Text Editor` and `Sessions: Edit Session File` always reach the raw file — one line of
+  hex, plus whatever inert notes you keep below it (R-100, R-213).
 
 ---
 
@@ -78,12 +79,12 @@ SessionEditorProvider.resolveCustomTextEditor
         ├─ workspace untrusted? ──────────────► UNTRUSTED_WORKSPACE, render text  (R-600)
         ├─ CLI unavailable? ─────────────────► CLI_NOT_FOUND / CLI_TOO_OLD        (R-500)
         │
-        ├─ FileStore.parse
-        │     ├─ unparseable ─────────────────► open as text + diagnostic         (R-212)
-        │     ├─ empty / bare id ─────────────► treat as unbound / bound          (R-210,211)
-        │     └─ front matter ────────────────► binding + user fields
+        ├─ FileStore.readId   (first line only)
+        │     ├─ empty ──────────────────────► unbound                            (R-210)
+        │     ├─ short id / UUID ────────────► bound; UUID canonicalised          (R-211, R-201)
+        │     └─ anything else ──────────────► open as text + diagnostic          (R-212)
         │
-        ├─ Registry.lookup(binding)
+        ├─ Registry.lookup(id)
         │     ├─ attached here ───────────────► reveal terminal, dispose tab      (R-130)
         │     ├─ attached elsewhere (lock) ───► Peek / Attach anyway / Cancel     (R-161)
         │     ├─ job present ────────────────► attach                             (R-120)
@@ -106,7 +107,7 @@ t0  record dispatchTime
 t1  spawn: claude --bg [flags]      → parse "backgrounded · <id> · <name>"   (fast path)
 t2  poll  claude agents --json --all every 250ms→2s, ≤60s
         match kind==='background' ∧ cwd ∧ name ∧ startedAt ≥ dispatchTime, newest first
-t3  write binding block (surgical edit, CAS)
+t3  write the id as line 1 (CAS; bytes after the first line break untouched)
 t4  attach
 ```
 
@@ -117,24 +118,22 @@ contract.
 
 ## 4. Write-back
 
-Two paths, chosen by whether the document is open (R-221):
+There is exactly one thing to write: the id, on line 1. Two paths, chosen by whether the document is
+open (R-221):
 
-- **Open** → `WorkspaceEdit` replacing exactly the `binding:` block's range, so unsaved user edits
-  survive.
-- **Closed** → read, hash, edit text, `workspace.fs.writeFile` only if the hash still matches;
-  otherwise re-read, re-apply once, then `FILE_CONFLICT`.
-
-The editor is a text-range operation, never a YAML round-trip (R-220):
+- **Open** → `WorkspaceEdit` replacing the range of line 0, so unsaved user edits below it survive.
+- **Closed** → read, hash, replace up to the first line break, `workspace.fs.writeFile` only if the hash
+  still matches; otherwise re-read, re-apply once, then `FILE_CONFLICT`.
 
 ```
-find front-matter fence  →  locate `binding:` key at indent 0
-  present → replace its block (key + indented children) with the rendered block
-  absent  → insert as first key inside the fence
-  no fence→ prepend "---\n<block>\n---\n\n"
+find the first line break (\r\n | \n | EOF)
+  replace everything before it with the canonical 8-hex id
+  leave the break and every following byte untouched
 ```
 
-Everything else — comments, key order, CRLF, BOM, tabs, unicode — is byte-preserved. This is
-property-tested (§9).
+No front matter, no key ordering, no YAML — and therefore **no runtime dependency** (§10). CRLF, BOM,
+trailing whitespace and unicode below line 1 are byte-preserved, which is what §9's property test
+asserts.
 
 ---
 
@@ -161,7 +160,7 @@ Orthogonal flags, not states (R-303, R-136): `attached` (this window / another w
 **Derivation is a pure function** (R-304):
 
 ```ts
-derive(row: AgentRow | undefined, hasTranscript: boolean, binding: Binding | undefined): Derived
+derive(row: AgentRow | undefined, hasTranscript: boolean, id: string | undefined): Derived
 ```
 
 Unit-tested across the full cross-product `state × status × waitingFor × pid × hasTranscript`,
@@ -236,9 +235,8 @@ into a notification body (R-500). Full user-facing wording lives in `troubleshoo
 | `ATTACH_FAILED` | `No job matching …` | Recover… | Immediate reconcile first |
 | `POLL_FAILED` | Spawn/parse failure ×N | Show Output | Backoff; decorations frozen + stale tooltip |
 | `FILE_CONFLICT` | CAS mismatch after retry | Reload file | Binding not written; session still running and recoverable via orphan import |
-| `FILE_UNPARSEABLE` | Parser | Edit file | Open as text + diagnostic (R-212) |
-| `FIELD_REJECTED` | Allowlist validation | Edit file | Field ignored, defaults used, diagnostic (R-205) |
-| `DANGEROUS_FIELD` | `permissionMode`/`env` gating | Review… | Modal confirm or drop (R-620…R-622) |
+| `FILE_UNPARSEABLE` | First line is neither empty nor an id | Edit file | Open as text + diagnostic; never dispatched from (R-212, R-613) |
+| `ELEVATED_DEFAULTS` | `defaults.permissionMode` is `auto`/`dontAsk`/`bypassPermissions` | Review… | Modal confirm once per workspace, else fall back to `default` (R-622) |
 
 Invariant: no code path reports success it has not verified. A binding is written only after a
 `--json` row confirms the job; an attach is reported only after the terminal exists.
@@ -249,8 +247,8 @@ Invariant: no code path reports success it has not verified. A binding is writte
 
 | Layer | Approach |
 | --- | --- |
-| **Pure units** | `derive()` cross-product; front-matter parse/validate; argv builders (assert no shell metacharacter ever reaches a command line); path/cwd resolution incl. traversal rejection |
-| **Property tests** | Write-back round-trip over a generated corpus (comments, CRLF, BOM, tabs, unicode, nested maps, unknown keys) — assert byte-identity outside the `binding:` block |
+| **Pure units** | `derive()` cross-product; id reading (bare short id, UUID, `id:` prefix, whitespace, garbage → R-212); argv builders (assert no shell metacharacter ever reaches a command line, and that the only file-derived argument matches `/^[0-9a-f]{6,8}$/`); cwd resolution |
+| **Property tests** | First-line replacement over a generated corpus (CRLF, LF, no trailing newline, empty file, BOM, unicode, long inert bodies) — assert byte-identity from the first line break onward, and that the written form is always canonical |
 | **Fake CLI harness** | A script named `claude` (`.cmd` shim on Windows) replaying scripted `--json` sequences, delays, non-zero exits, malformed JSON, unknown enum values. Covers the whole error taxonomy deterministically with no real agents |
 | **Integration (real CLI)** | `@vscode/test-electron` in CI where the CLI is installed, using **`--exec` jobs** as free stand-ins (real supervisor, real ids, real states, zero token cost). Asserts: create → bind → attach → **close tab → job still `working`** (the R-130 gate) → reattach → stop → rm |
 | **Manual matrix** | Reload, reboot, two windows, moved/renamed/deleted files, `CLAUDE_CONFIG_DIR` set, alongside `anthropic.claude-code`, high-contrast + light/dark, screen reader |
@@ -263,12 +261,11 @@ Invariant: no code path reports success it has not verified. A binding is writte
 
 - TypeScript, bundled with esbuild to a single file; `.vscodeignore` trims to bundle + assets +
   README/CHANGELOG/LICENSE + `package.nls*.json`.
-- No runtime dependencies beyond a small YAML/front-matter parser (auditable, or hand-rolled for the
-  fenced subset we need).
+- **Zero runtime dependencies.** The file format needs no parser (§4), so the shipped bundle is our own
+  code against the `vscode` API and nothing else.
 - `engines.vscode ^1.90.0`; `extensionKind: ["workspace"]`; `capabilities.untrustedWorkspaces:
   "limited"`; activation strictly lazy (R-810).
 - Contributions: `customEditors` (`*.session`, `priority: default`), `views` + `viewsContainers`,
-  `commands`, `menus`, `configuration`, `yaml.schemas` for the front matter, `colors` for badge
-  tokens, `l10n`.
+  `commands`, `menus`, `configuration`, `colors` for badge tokens, `l10n`.
 - CI: lint → typecheck → unit → fake-CLI integration → real-CLI integration (matrix) → package →
   publish on tag via `vsce` with an OIDC-authenticated token.

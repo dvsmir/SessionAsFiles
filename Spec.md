@@ -71,7 +71,7 @@ it belongs to. The two are complementary and are expected to be used together.
 
 | Decision | Chosen | Rationale |
 | --- | --- | --- |
-| Session id storage | **Self-contained in the file**, git-excluded locally | `.session` files are not committed (owner's call); no hidden sidecar state |
+| File contents | **The job id, and nothing else** | Name comes from the file name; everything else is derivable from the CLI or from settings |
 | Working directory | **The folder containing the file** | "New session in this folder" reads as "an agent that works here" |
 | Opening an unbound file | **Create + attach, send no prompt** | Matches the origin idea exactly; a repo file can never auto-run an agent |
 | v1 boundary | **Core + cockpit** | Multi-session visibility is where the payoff is; later phases specified, not shipped |
@@ -140,7 +140,8 @@ Also referenced:
 - **Supervisor** — the per-user process hosting all jobs. Auto-starts on the first `--bg`; **self-exits
   when no sessions remain** ✅. `claude daemon status` printing `not running` is therefore a normal
   state, not an error (R-511).
-- **Binding** — the recorded mapping *session file → job id + conversation UUID*.
+- **Binding** — the recorded mapping *session file → job id*. That is the whole of it: one id on the
+  file's first line (§4). The conversation UUID is deliberately **not** part of it (R-202).
 
 ### 3.1 The identity constraint that shapes the format
 
@@ -155,97 +156,86 @@ therefore necessarily *write-after-create*, and every flow in §5 is built aroun
 corollaries, both verified:
 
 - `claude attach` accepts the **short id or a prefix of it (≥6 chars)** — *not* the full UUID, *not*
-  the session name ✅. So the short id must be stored, not derived at attach time.
+  the session name ✅. So the short id is exactly what a session file must hold, and it cannot be
+  derived at attach time.
 - The short id is the first 8 hex characters of the conversation UUID (4/4 observed: `020693ec` ↔
-  `020693ec-717e-…`) — treated as a **convenience, never a source of truth** (R-203).
+  `020693ec-717e-…`) — used as a **recovery hint only, never as identity or state** (R-203).
 
 ---
 
 ## 4. The `.session` file format
 
-### 4.1 Design intent
+### 4.1 The whole format
 
-The file is read and written by both a human and the extension, so it is YAML front matter (machine
-fields in one clearly-marked managed block) plus a free-text body (yours). This is deliberately the
-familiar Jekyll/Obsidian shape: diff-friendly, hand-editable, and it leaves room for prose without
-inventing a format.
+**The file holds the job id. Nothing else is parsed.**
 
-```yaml
----
-# Session Files — the `binding` block is managed automatically. Everything else is yours.
-binding:
-  job: 7c5dcf5d
-  conversation: 7c5dcf5d-7d0d-47a9-883d-3bad51111ebe
-  cwd: c:\Users\me\repo\src\api
-  createdAt: 2026-08-18T12:24:11.687Z
-  cliVersion: 2.1.234
-name: fix-token-refresh
-model: opus
-effort: high
-permissionMode: plan
-addDirs:
-  - ../shared
----
-
-Notes to self, or the task I'll paste in. Not sent automatically.
+```
+7c5dcf5d
 ```
 
-### 4.2 Fields
+That is a complete, valid session file. Everything an earlier draft carried in YAML front matter is
+either derivable or not worth persisting:
 
-**Managed — written by the extension, inside the `binding:` block only (R-201):**
+| Dropped | Now comes from |
+| --- | --- |
+| `name` | **The file name** — `fix-token-refresh.session` → `fix-token-refresh` |
+| `cwd` | The folder the file sits in (§5.3); `claude agents --json` also reports each job's cwd ✅ |
+| `conversation` (UUID) | The CLI while the job lives; recovered by prefix when it doesn't (R-202) |
+| `createdAt` | The job row's `startedAt` ✅ |
+| `cliVersion` | Nothing — with one line of content there is no format to migrate |
+| `model`, `effort`, `permissionMode`, `agent`, `addDirs`, `tools`, `mcpConfig`, `settings`, `env`, `worktree` | `sessionFiles.defaults` at dispatch, and the session itself afterwards (§4.2) |
 
-| Field | Type | Meaning |
+- R-200 A session file's only machine-readable content is a **job id on the first line**. No other part
+  of the file is parsed, validated, or passed to the CLI in any form.
+- R-201 Reading is liberal, writing is strict. Accepted on read: a bare short id, a bare conversation
+  UUID, an `id: <value>` prefix, and any surrounding whitespace. The **first line** is always written as
+  the canonical bare 8-hex short id — a UUID or `id:` form is normalised to it once resolved — and
+  everything below that line is left untouched (R-220). A file the extension creates from scratch is
+  exactly the id plus one newline.
+- R-202 The conversation UUID **MUST NOT** be stored. It is resolved when needed: from the live job
+  while one exists, and for a dangling file by best-effort transcript lookup (R-203), falling back to a
+  quick-pick of the transcripts in that folder.
+- R-203 The short id being the first 8 hex characters of the conversation UUID (4/4 observed ✅) is a
+  **recovery hint only**. It **MUST NOT** determine identity, state or any lifecycle decision, and every
+  path that uses it **MUST** have a working fallback for when the prefix matches nothing.
+
+### 4.2 Where per-session configuration went
+
+Model, effort, permission mode, agent and extra directories are no longer file fields. They live in two
+places, both better than a file the extension would have to validate:
+
+| Layer | Mechanism | Scope |
 | --- | --- | --- |
-| `binding.job` | 8-hex | Short id for `attach` / `logs` / `stop` / `rm` / `respawn` |
-| `binding.conversation` | UUID | For `--resume`, and to locate the transcript |
-| `binding.cwd` | abs path | The cwd the job was dispatched with; detects a moved file (R-140) |
-| `binding.createdAt` | ISO-8601 | Dispatch time; disambiguates lookup races (R-222) |
-| `binding.cliVersion` | semver | What created it; drives migration warnings |
+| At dispatch | `sessionFiles.defaults` (§7) | Per user / workspace / folder — VS Code settings scoping already provides this |
+| After dispatch | The session's own `/model`, `/permissions`, `/agents`, `/add-dir` | Per session, persisted by the CLI with the conversation |
 
-**User — read at dispatch, never rewritten:**
+This is a structural simplification, not just a smaller file. It deletes the field allowlist, the
+unknown-key preservation rules, the JSON Schema contribution, the YAML dependency, and — most
+importantly — **the entire class of threats where a cloned repository ships a `.session` that picks a
+permission mode, an environment, or extra readable directories** (§8). A hostile session file can now
+do exactly one thing: name a job id that does not exist on this machine, which renders as *dangling*
+and waits.
 
-| Field | Type | Default | Maps to |
-| --- | --- | --- | --- |
-| `name` | string | file basename | `--name` |
-| `model` | string | user setting | `--model` |
-| `effort` | `low\|medium\|high\|xhigh\|max` | user setting | `--effort` |
-| `permissionMode` | `default\|plan\|acceptEdits\|auto\|dontAsk\|bypassPermissions` | user setting | `--permission-mode` (restricted, §8.3) |
-| `agent` | string | — | `--agent` |
-| `addDirs` | string[] | `[]` | `--add-dir` (repeatable) |
-| `tools` / `allowedTools` / `disallowedTools` | string[] | — | corresponding flags |
-| `mcpConfig` | string[] | — | `--mcp-config` |
-| `settings` | string | — | `--settings` |
-| `env` | map | `{}` | Spawn env — **restricted, §8.3** |
-| `cwd` | string | — | Overrides `cwdStrategy` (R-116) |
-| `worktree` | bool \| string | `false` | `--worktree` (phase 4) |
+*(R-204, R-205 and R-206 — unknown-field preservation, field validation, front-matter JSON Schema — are
+retired. There are no fields.)*
 
-- R-203 The short-id/UUID relationship **MUST NOT** be relied on: always store both, always read the
-  short id from `claude agents --json`.
-- R-204 Unknown fields **MUST** be preserved on write and surfaced as a warning diagnostic — never
-  silently dropped, never passed to the CLI.
-- R-205 Field values **MUST** be validated against an allowlist before use. A value failing
-  validation is ignored with a diagnostic; the session still starts with defaults.
-- R-206 A JSON Schema for the front matter **MUST** ship, contributed for `*.session` via
-  `yaml.schemas`, so YAML tooling offers completion and hover help.
+### 4.3 Accepted content
 
-### 4.3 Compatibility modes
-
-- R-210 An **empty file** (0 bytes / whitespace only) is a valid unbound session file. This makes the
-  origin flow work: *New File… → `foo.session` → open → live session.*
-- R-211 A file whose entire content is a bare 8-hex id or UUID **MUST** be accepted as a binding, so
-  an id pasted from `claude --bg` output becomes a session file by hand.
-- R-212 A file that is neither empty, nor a bare id, nor parseable front matter **MUST NOT** be
-  destroyed: open it in the text editor with a diagnostic explaining the problem.
+- R-210 An **empty file** (0 bytes / whitespace only) is a valid *unbound* session file. This is what
+  makes the origin flow work: *New File… → `foo.session` → open → live session.*
+- R-211 A **bare id** — short id or conversation UUID — is the canonical bound form, so an id pasted
+  from `claude --bg` output or from `claude agents` is a working session file with no further ceremony.
+- R-212 A file whose first line is neither empty nor an id **MUST NOT** be destroyed or dispatched
+  from: open it in the text editor with a diagnostic naming the problem.
+- R-213 Lines after the first are **inert**. They **MUST** be preserved byte-for-byte across
+  write-back, **MUST NOT** be parsed, and **MUST NOT** be sent to a session by any automatic path.
+  Notes are welcome there; the extension simply never reads them.
 
 ### 4.4 Write-back rules
 
-Naive "parse YAML → mutate → dump" destroys comments, key order and formatting. Not acceptable for a
-file the user edits.
-
-- R-220 Write-back **MUST** be a *surgical text edit*: locate the `binding:` mapping inside the front
-  matter and replace exactly its lines; if absent, insert it as the first key; if there is no front
-  matter, prepend one. No other byte may change — verified by round-trip tests over a corpus with
-  comments, CRLF, BOM, tabs and unicode.
+- R-220 Write-back **MUST** replace the **first line only** — no YAML parsing, no reformatting, no
+  library dependency. Everything from the first newline onward **MUST** be byte-identical afterwards,
+  including CRLF, BOM, trailing whitespace and unicode. Property-tested.
 - R-221 If the file is open as a `TextDocument`, write via `WorkspaceEdit` so unsaved user edits are
   not clobbered. Otherwise write via `workspace.fs` with compare-and-swap on a content hash; on
   mismatch re-read, re-apply, retry once, then raise `FILE_CONFLICT`.
@@ -261,10 +251,10 @@ file the user edits.
 - R-230 On creating the first session file in a workspace, the extension **SHOULD** offer to add
   `*.session` to **`.git/info/exclude`** — local and uncommitted — never to a tracked `.gitignore`.
   Controlled by `sessionFiles.gitExclude: ask|always|never`.
-- R-231 If a `.session` file is detected as *tracked* by git, warn once per workspace: bindings are
+- R-231 If a `.session` file is detected as *tracked* by git, warn once per workspace: a job id is
   machine-local and meaningless to teammates.
-- R-232 Committed, reusable **templates** are the intended sharing mechanism (phase 3, §13):
-  `.claude/session-templates/*.session` — user fields and body only, `binding` forbidden.
+
+*(R-232 — committed session templates — is retired. With no fields there is nothing to template.)*
 
 ---
 
@@ -293,17 +283,18 @@ open file
 
 - R-102 While resolving, the tab **MUST** show a placeholder with the file name, the exact resolved
   command, and a cancel affordance.
-- R-103 Opening **MUST NOT** submit any prompt (chosen default; `dispatchBodyOnCreate` opts in).
+- R-103 Opening **MUST NOT** submit any prompt, under any setting (R-630).
 
 ### 5.2 Creating a session
 
-- R-110 Creation runs `claude --bg` with `cwd` = the resolved working directory (§5.3) plus flags
-  derived from the file's user fields and `sessionFiles.defaults`.
+- R-110 Creation runs `claude --bg` with `cwd` = the resolved working directory (§5.3) plus flags from
+  `sessionFiles.defaults`. **No flag is ever derived from file content** (R-200).
 - R-111 `claude --bg` with **no prompt** is the creation path — verified to yield
   `backgrounded · 3e11066a · <name> (idle — send a prompt to start)` ✅. No prompt is ever synthesised.
-- R-112 `--name` **MUST** be set from `name` or the file basename, sanitised to
-  `[A-Za-z0-9._-]{1,64}`. It is a display name only: `attach` rejects names ✅, so it is never used
-  for identity after resolution.
+- R-112 `--name` **MUST** be set from the **file basename**, sanitised to `[A-Za-z0-9._-]{1,64}`. It is
+  a display name only: `attach` rejects names ✅, so it is never used for identity after resolution.
+  Renaming the file therefore leaves the CLI's own label stale (R-141); the file name remains the single
+  authoritative name everywhere this extension renders one.
 - R-113 Creation **MUST** be idempotent per file: concurrent opens resolve to one dispatch, via an
   in-process promise cache plus the on-disk lock (§5.8).
 - R-114 If dispatch fails, or resolution yields no job within 60 s, the extension **MUST** surface
@@ -316,9 +307,10 @@ open file
 ### 5.3 Working directory
 
 - R-116 Default `cwdStrategy: fileFolder` — the folder containing the file. `workspaceRoot` and
-  `gitRoot` are alternatives; a per-file `cwd:` field (relative to the file, or absolute) wins.
+  `gitRoot` are the alternatives. There is **no per-file override**: the cwd is a property of *where the
+  file is*, which is the whole point of putting sessions in the tree.
 - R-117 The resolved cwd **MUST** exist, be a directory, and be inside a workspace folder unless
-  `sessionFiles.allowOutsideWorkspace` is set. Traversal via `cwd:` is rejected with a diagnostic.
+  `sessionFiles.allowOutsideWorkspace` is set.
 - R-118 The consequence **MUST** be visible: tooltip and tree show the cwd, and the placeholder
   prints the exact command line before it runs.
 - R-119 One per-cwd consequence **MUST** be documented in-product: the CLI files transcripts per
@@ -362,9 +354,9 @@ The requirement the whole idea rests on, stated exhaustively.
 
 ### 5.6 File operations
 
-- R-140 **Rename / move** — the binding follows the file; the job is unaffected. If the new folder
-  changes the resolved cwd, warn: the job keeps its original cwd (the CLI cannot re-home a job) and
-  offer Keep (recorded in `binding.cwd`) or Recreate here.
+- R-140 **Rename / move** — the id follows the file; the job is unaffected. A moved file is detected by
+  comparing the job row's own `cwd` ✅ against the newly resolved cwd — no stored copy is needed. On a
+  mismatch, warn (the CLI cannot re-home a job) and offer Keep working where it started or Recreate here.
 - R-141 The extension **MUST NOT** try to rename a job to match the file: no CLI surface exists
   (`/rename` is in-session only). When attached, `Sessions: Rename` **MAY** send `/rename <new>`. The
   limitation is documented. 🔬 S-8.
@@ -386,10 +378,11 @@ The requirement the whole idea rests on, stated exhaustively.
 | Recover | — | R-150 |
 
 - R-150 **Recovery** (bound, job absent from `claude agents --json --all`) offers: **Recreate** (fresh
-  job, same file, config and notes preserved, binding rewritten) · **Rebind** (quick-pick of existing
-  jobs in this cwd) · **Resume conversation** — `claude --bg --resume <conversation> --fork-session`,
-  which the CLI's own warning text points at ✅, giving the file a new job while its history
-  continues. 🔬 S-4.
+  job, same file, inert notes preserved, first line rewritten) · **Rebind** (quick-pick of existing jobs
+  in this cwd) · **Resume conversation** — `claude --bg --resume <conversation> --fork-session`, which
+  the CLI's own warning text points at ✅, giving the file a new job while its history continues. Since
+  the conversation UUID is not stored (R-202), it is recovered first by globbing the folder's transcripts
+  for the id prefix, and failing that by offering the folder's transcripts as a quick-pick. 🔬 S-4.
 - R-151 Recovery **MUST NOT** run automatically; a dangling binding renders as `?` and waits.
 - R-152 An empty (never-prompted) session has **no transcript file yet** ✅ — every transcript
   consumer must treat absence as normal.
@@ -517,7 +510,7 @@ Every failure has a code, a message, a primary action, and defined degraded beha
 | `sessionFiles.importOrphan` | Import Session to File… | Tree row (orphan only) |
 | `sessionFiles.editFile` | Edit Session File | Tab context, palette |
 | `sessionFiles.revealFile` | Reveal Session File | Tree row |
-| `sessionFiles.copyJobId` / `.copyConversationId` | Copy Job / Conversation Id | Tree row |
+| `sessionFiles.copyJobId` / `.copyConversationId` | Copy Job / Conversation Id | Tree row — the conversation id is resolved on demand (R-202), not read from the file |
 | `sessionFiles.focusSessions` | Show Sessions | Status bar, palette |
 | `sessionFiles.daemonStatus` | Show Supervisor Status | Palette |
 | `sessionFiles.doctor` | Run Claude Doctor | Palette |
@@ -542,9 +535,8 @@ All under `sessionFiles.*`, each with a `markdownDescription`, explicit default 
   "sessionFiles.cwdStrategy": "fileFolder",       // fileFolder | workspaceRoot | gitRoot
   "sessionFiles.allowOutsideWorkspace": false,
   "sessionFiles.openAction": "createAndAttach",   // createAndAttach | peek
-  "sessionFiles.dispatchBodyOnCreate": false,     // opt-in task-file semantics (§8.4)
-  "sessionFiles.defaults": {                      // used when the file omits them
-    "model": null, "effort": null, "permissionMode": null, "agent": null
+  "sessionFiles.defaults": {                      // the only source of dispatch flags (§4.2)
+    "model": null, "effort": null, "permissionMode": null, "agent": null, "addDirs": []
   },
   "sessionFiles.decorations.enabled": true,
   "sessionFiles.decorations.showIdle": true,
@@ -559,8 +551,6 @@ All under `sessionFiles.*`, each with a `markdownDescription`, explicit default 
   "sessionFiles.terminal.gracefulDetach": true,
   "sessionFiles.stopOnDelete": "ask",             // ask | stop | keep
   "sessionFiles.gitExclude": "ask",               // ask | always | never
-  "sessionFiles.security.allowBypassPermissionsFromFiles": false,
-  "sessionFiles.security.allowedEnvKeys": [],
   "sessionFiles.logLevel": "info"
 }
 ```
@@ -574,9 +564,12 @@ All under `sessionFiles.*`, each with a `markdownDescription`, explicit default 
 
 ## 8. Security and trust
 
-`.session` files are executable intent: they choose a model, a permission mode, extra accessible
-directories, and possibly a prompt. Even though *your* files are uncommitted, a **cloned repository
-can ship one**, so the threat model assumes file content is attacker-controlled.
+A `.session` file is **an id, not a capability**. It selects nothing, configures nothing, and cannot
+carry a prompt. A cloned repository can still ship one — the threat model continues to assume file
+content is attacker-controlled — but the worst such a file can do is name a job id that does not exist
+on this machine, which renders as *dangling* and waits for the user (R-151). Most of what this section
+had to cover for the earlier field-bearing format is simply gone (§4.2); what remains is about the
+*extension's* own inputs, not the file's.
 
 ### 8.1 Workspace trust
 
@@ -593,33 +586,36 @@ can ship one**, so the threat model assumes file content is attacker-controlled.
   time is forbidden (PATH is influenceable via workspace settings).
 - R-612 `sessionFiles.executablePath` is `scope: "machine"`, so a workspace cannot point the extension
   at an arbitrary binary.
-- R-613 Arguments derived from file fields **MUST** be validated against enums/patterns (R-205);
-  anything unmatched is dropped, never passed through.
+- R-613 The **only** value ever taken from a file is the id, and it **MUST** match `/^[0-9a-f]{6,8}$/`
+  (or a full UUID reduced to it) before it can reach an argv array. Anything else is a parse failure
+  (R-212), never an argument.
 
-### 8.3 Dangerous fields from files
+### 8.3 What a file can and cannot influence
 
-- R-620 `permissionMode` from a **file** may only be `default`, `plan` or `acceptEdits`. `auto`,
-  `dontAsk` and `bypassPermissions` require `security.allowBypassPermissionsFromFiles` **and** a modal
-  confirmation naming the file and the mode, remembered per file per workspace.
+- R-620 Dispatch flags come **only** from `sessionFiles.defaults` (R-110), plus two values that are
+  properties of the file itself rather than of its content: `--name` from the basename (R-112) and the
+  cwd from its folder (R-116). A file's *content* **MUST NOT** be able to set the permission mode, model,
+  agent, environment, extra directories, MCP config or settings path.
 - R-621 `--dangerously-skip-permissions` / `--allow-dangerously-skip-permissions` **MUST NOT** be
-  derivable from a file field under any setting.
-- R-622 `env` keys from files are dropped unless listed in `security.allowedEnvKeys`. Keys matching
-  `/(TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL)/i` are never allowed from a file.
-- R-623 `addDirs` entries resolving outside the workspace require confirmation.
-- R-624 `settings` / `mcpConfig` paths must resolve inside the workspace and appear in the
-  pre-dispatch command preview.
+  derivable from any file, field or setting. The extension never passes them.
+- R-622 A `permissionMode` of `auto`, `dontAsk` or `bypassPermissions` in `sessionFiles.defaults`
+  **MUST** be confirmed once per workspace before the first dispatch that uses it. A setting is a weaker
+  signal of intent than a click, and settings sync across machines.
+- R-623 `addDirs` entries resolving outside the workspace **MUST** be confirmed.
+- R-624 The pre-dispatch placeholder **MUST** print the exact argv (R-118), so whatever the defaults
+  are, they are visible before anything runs.
 
 ### 8.4 Prompt dispatch
 
-- R-630 `dispatchBodyOnCreate` is **off** by default. When on, it requires a trusted workspace, and
-  the first dispatch per file shows the prompt for confirmation.
-- R-631 The extension **MUST NOT** send prompts it composed itself. Text reaching a session is always
-  either the file body (with R-630 consent) or an explicit user action.
+- R-630 **No automatic prompt dispatch exists.** Opening a file never submits text (R-103), and the
+  inert part of a file is never read (R-213).
+- R-631 The extension **MUST NOT** send prompts it composed itself. Text reaches a session only by an
+  explicit user action — typing into the attached terminal, or `Sessions: Send Selection` (phase 3).
 
 ### 8.5 Data handling
 
 - R-640 No prompt text, file content, path, session id or CLI output leaves the machine.
-- R-641 Logs redact `env` values and anything matching the secret patterns above.
+- R-641 Logs redact environment values and anything matching `/(TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL)/i`.
 - R-642 The README **MUST** state where conversations live (`~/.claude/projects/…`) and that the
   extension neither copies nor manages them.
 - R-643 Telemetry: **none in v1.** If added later: opt-in, respects `telemetry.telemetryLevel`, and
@@ -758,8 +754,8 @@ resource, not a free loop** — this single measurement drives §10.2.
 - **docs/troubleshooting.md** — the §5.11 table in user language, `claude doctor`,
   `claude daemon status`, where logs live, how to file a bug with the output channel.
 - **CHANGELOG** (Keep a Changelog), **LICENSE** (MIT), **CONTRIBUTING** with the spike list.
-- In-product: palette descriptions, setting `markdownDescription`s, hover help on `.session` fields
-  via the JSON Schema (R-206).
+- In-product: palette descriptions and setting `markdownDescription`s. The file format needs no
+  documentation surface beyond one sentence — it is an id.
 
 ---
 
@@ -778,10 +774,10 @@ notifications · recovery flows · settings surface · trust model · full test 
 demo GIF.
 *Exit criteria:* R-310…R-333, R-500…R-511, R-600…R-643, R-700…R-723, plus §10.3 budgets.
 
-**M3 — Transcript & tasks (v1.1).** Read-only transcript viewer over the session `.jsonl` (turns, tool
-calls, sidechains, cost/usage; `Open With → Transcript`) · `dispatchBodyOnCreate` task-file semantics ·
-Send selection / file reference to session · committed session templates (R-232) · title sync from the
-transcript's `ai-title` records ✅.
+**M3 — Transcript & context (v1.1).** Read-only transcript viewer over the session `.jsonl` (turns, tool
+calls, sidechains, cost/usage; `Open With → Transcript`) · `Sessions: Send Selection` and send-file-
+reference · a row detail line drawn from the transcript's `ai-title` records ✅ · the stale-session
+diagnostic from open question 1.
 
 **M4 — Power features (v1.2+).** Worktree-backed sessions (`--worktree`) · fork-to-new-file
 (`--fork-session`) · PR badges on rows · per-session cost from transcript `usage` · pinning · `--exec`
@@ -792,21 +788,16 @@ lifecycle), a webview terminal (divergence risk), teams/sharing (the supervisor 
 
 ---
 
-## 14. Open questions
+## 14. Clarificaion questions
 
 Product-level; engineering spikes live in the implementation plan.
 
 1. **Does the tree stay clean?** Session files accumulate. Do we need an archive convention
    (`.sessions/archive/`), a "close out session" command that deletes the job and keeps the notes, or a
-   stale-file diagnostic after N days? *Recommendation: ship v1 without; add a diagnostic in M3 once
-   real usage shows the shape.*
-2. **One file, many conversations?** If a job is `rm`'d and the file recreated, the old conversation is
-   orphaned. Should the file keep a `history:` of previous conversation ids for archaeology?
-   *Recommendation: yes — cheap, append-only, capped at 10.*
-3. **Should the body become the prompt by default** once the trust model is proven (flipping
-   `dispatchBodyOnCreate`)? *Recommendation: revisit after M3; today's default is the safe one.*
+   stale-file diagnostic after N days? -> No, we do not need an archive. Just deletign a file. Sessions can be handled seaprately if needed, in future versions
+2. **One file, many conversations?** No history, let those session stay orphaned. We'll see if is a problem later
+3. **Strictly one line, or inert notes allowed?** keep R-213
 4. **Name the thing.** "Session Files" is a working title; constraints in R-723.
-5. **Does anyone want committed templates**, or is local-only sufficient? Sets R-232's priority.
 
 ---
 
@@ -828,7 +819,7 @@ Product-level; engineering spikes live in the implementation plan.
 | R-140…R-143 | File rename / move / delete |
 | R-150…R-152 | Lifecycle commands and recovery |
 | R-160…R-163 | Concurrency and locking |
-| R-203…R-232 | File format, write-back, git exclusion |
+| R-200…R-231 | File format, write-back, git exclusion (R-204, R-205, R-206, R-232 retired — no fields) |
 | R-300…R-304 | Status derivation and decorations |
 | R-310…R-333 | Cockpit: tree, status bar, notifications |
 | R-400…R-411 | Commands and settings |

@@ -30,6 +30,9 @@ Files under `~/.claude` (or `$CLAUDE_CONFIG_DIR`): `jobs/<id>/state.json`, `sess
 1. As a **watch trigger** — a change means "poll now" (R-802).
 2. To **enrich a tooltip** with a last-activity line, clearly best-effort.
 3. To answer "does a transcript exist yet?" for the *Awaiting first prompt* state (R-302).
+4. To **recover a conversation UUID** for a dangling file by matching `projects/<mangled-cwd>/<shortid>*.jsonl`
+   — best-effort, since the file no longer stores the UUID (R-202); failure falls back to a quick-pick
+   over that folder's transcripts.
 
 **Forbidden:** deriving displayed state, job identity, or any lifecycle decision. Enforced by a
 verified inconsistency: for one session, `jobs/<id>/state.json` said
@@ -70,20 +73,24 @@ TUI screen scraping, synthesising TUI keystrokes beyond the documented detach ke
 
 Used at dispatch (`--bg`), verified present in `claude --help` on 2.1.234 ✅:
 
-| Flag | Source field | Notes |
+**No flag is ever derived from file content** (R-200). Session files hold an id; flags come from
+settings or are derived from the file's *location* and *name*.
+
+| Flag | Source | Notes |
 | --- | --- | --- |
-| `--name <s>` | `name` | Display only — `attach` rejects names ✅ |
-| `--model <s>` | `model` | Passed through unvalidated except for shape |
-| `--effort <e>` | `effort` | `low\|medium\|high\|xhigh\|max` |
-| `--permission-mode <m>` | `permissionMode` | Restricted from files (R-620) |
-| `--agent <s>` | `agent` | |
-| `--add-dir <p>` | `addDirs[]` | Repeatable; outside-workspace paths confirmed (R-623) |
-| `--allowed-tools` / `--disallowed-tools` | `tools` fields | |
-| `--mcp-config <p>` | `mcpConfig[]` | Must resolve inside the workspace |
-| `--settings <p>` | `settings` | Same |
-| `--resume <id>` | recovery only | With `--fork-session` (R-150) 🔬 S-4 |
-| `--worktree [b]` | `worktree` | Phase 4 |
+| `--name <s>` | **File basename**, sanitised | Display only — `attach` rejects names ✅ (R-112) |
+| `--model <s>` | `sessionFiles.defaults.model` | Passed through unvalidated except for shape |
+| `--effort <e>` | `sessionFiles.defaults.effort` | `low\|medium\|high\|xhigh\|max` |
+| `--permission-mode <m>` | `sessionFiles.defaults.permissionMode` | Elevated modes confirmed once per workspace (R-622) |
+| `--agent <s>` | `sessionFiles.defaults.agent` | |
+| `--add-dir <p>` | `sessionFiles.defaults.addDirs[]` | Repeatable; outside-workspace paths confirmed (R-623) |
+| `--resume <id>` | Recovery only | With `--fork-session` (R-150) 🔬 S-4 |
+| `--worktree [b]` | Setting, phase 4 | |
 | `--exec <cmd>` | — | Not used in v1; PTY-backed shell job, zero token cost — used in **tests** as a free stand-in |
+
+Dropped along with the file fields: `--allowed-tools` / `--disallowed-tools` / `--mcp-config` /
+`--settings` and any spawn-`env` injection. Per-session equivalents are set inside the session itself
+(`/permissions`, `/model`, `/agents`, `/add-dir`), which the CLI persists with the conversation.
 
 Never used, at any setting: `--dangerously-skip-permissions`,
 `--allow-dangerously-skip-permissions` (R-621).
@@ -105,7 +112,7 @@ binding (§4.4 of the spec) and points at the recovery mechanism.
 | # | Fact | Status |
 | --- | --- | --- |
 | I-1 | A job's short id is 8 hex characters, e.g. `7c5dcf5d` | ✅ |
-| I-2 | The short id equals the first 8 hex chars of the conversation UUID (4/4 observed, e.g. `020693ec` ↔ `020693ec-717e-…`) | ✅ **treated as coincidence** (R-203) |
+| I-2 | The short id equals the first 8 hex chars of the conversation UUID (4/4 observed, e.g. `020693ec` ↔ `020693ec-717e-…`) | ✅ **used only as a recovery hint, with a fallback** (R-203) |
 | I-3 | `claude attach` accepts the short id, or a prefix of ≥6 chars | ✅ |
 | I-4 | `claude attach` **rejects** the full UUID and the session name | ✅ |
 | I-5 | Interactive (non-background) sessions cannot be attached; their `--json` rows carry no `id` | ✅ |
@@ -118,9 +125,9 @@ binding (§4.4 of the spec) and points at the recovery mechanism.
 2. Run `claude --bg …`; try to parse `backgrounded · <id> · <name>` — fast path only.
 3. Poll `claude agents --json --all` (≤ 60 s, backing off 250 ms → 2 s) for a row where
    `kind === 'background'` ∧ `cwd` matches ∧ `name` matches ∧ `startedAt ≥ dispatchTime`, newest first.
-4. Write `binding.job`, `binding.conversation`, `binding.cwd`, `binding.createdAt`,
-   `binding.cliVersion`.
-5. No match in 60 s → `RESOLVE_TIMEOUT`, no binding.
+4. Write the row's `id` as the file's first line (R-220). That is the entire persisted binding — `cwd`,
+   `startedAt` and the conversation UUID are all re-derivable from the row or the folder (R-202).
+5. No match in 60 s → `RESOLVE_TIMEOUT`, nothing written.
 
 ---
 
@@ -211,7 +218,7 @@ Rooted at `$CLAUDE_CONFIG_DIR` or `~/.claude` (R-703).
 | `daemon/roster.json` | Supervisor roster | Watch trigger |
 | `daemon/pipe.key`, `\\.\pipe\cc-daemon-*` | Daemon transport | **Tier 3 — forbidden** |
 | `daemon.log`, `daemon.lock`, `daemon.json` | Supervisor logs/lock | `daemon.log` offered in `SUPERVISOR_UNREACHABLE` |
-| `projects/<mangled>/<uuid>.jsonl` | Transcripts (turns, tool calls, `usage`, `ai-title`) ✅ | Existence check (R-302); read-only viewer in M3 |
+| `projects/<mangled>/<uuid>.jsonl` | Transcripts (turns, tool calls, `usage`, `ai-title`) ✅ | Existence check (R-302); conversation-UUID recovery by id prefix (R-202); read-only viewer in M3 |
 | `ide/<pid>.lock` | Official extension's IDE bridge ✅ | Read-only awareness; never written (R-721) |
 | `settings.json` | User settings incl. `env`, `apiKeyHelper`, `disableAgentView` ✅ | Read to detect `AGENT_VIEW_DISABLED` |
 
