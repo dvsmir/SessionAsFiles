@@ -1,0 +1,414 @@
+{
+  "name": "session-files",
+  "displayName": "%ext.displayName%",
+  "description": "%ext.description%",
+  "version": "0.1.0",
+  "license": "MIT",
+  "publisher": "session-files",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0",
+    "node": ">=20"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "claude",
+    "agent",
+    "background session",
+    "terminal"
+  ],
+  "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "%trust.description%"
+    }
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/*.session"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "sessionFiles.session",
+        "displayName": "%editor.displayName%",
+        "priority": "default",
+        "selector": [
+          {
+            "filenamePattern": "*.session"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "sessionFiles.newInFolder",
+        "title": "%cmd.newInFolder%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.newSibling",
+        "title": "%cmd.newSibling%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.open",
+        "title": "%cmd.open%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.detach",
+        "title": "%cmd.detach%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.peekLogs",
+        "title": "%cmd.peekLogs%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.stop",
+        "title": "%cmd.stop%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.restart",
+        "title": "%cmd.restart%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.deleteSession",
+        "title": "%cmd.deleteSession%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.recover",
+        "title": "%cmd.recover%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.editFile",
+        "title": "%cmd.editFile%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.revealFile",
+        "title": "%cmd.revealFile%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.copyJobId",
+        "title": "%cmd.copyJobId%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.copyConversationId",
+        "title": "%cmd.copyConversationId%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.daemonStatus",
+        "title": "%cmd.daemonStatus%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.doctor",
+        "title": "%cmd.doctor%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.showOutput",
+        "title": "%cmd.showOutput%",
+        "category": "%category%"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "sessionFiles.newInFolder",
+          "when": "explorerResourceIsFolder && !sessionFiles.untrusted",
+          "group": "2_workspace@50"
+        },
+        {
+          "command": "sessionFiles.newSibling",
+          "when": "!explorerResourceIsFolder && resourceExtname != .session && !sessionFiles.untrusted",
+          "group": "2_workspace@51"
+        },
+        {
+          "command": "sessionFiles.editFile",
+          "when": "resourceExtname == .session",
+          "group": "navigation@50"
+        }
+      ],
+      "terminal/context": [
+        {
+          "command": "sessionFiles.detach",
+          "when": "sessionFiles.hasAttachments",
+          "group": "navigation@50"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "sessionFiles.newSibling",
+          "when": "false"
+        },
+        {
+          "command": "sessionFiles.revealFile",
+          "when": "false"
+        },
+        {
+          "command": "sessionFiles.detach",
+          "when": "sessionFiles.hasAttachments"
+        },
+        {
+          "command": "sessionFiles.newInFolder",
+          "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.open",
+          "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.peekLogs",
+          "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.stop",
+          "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.restart",
+          "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.deleteSession",
+          "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.recover",
+          "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.daemonStatus",
+          "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.doctor",
+          "when": "!sessionFiles.untrusted"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "%ext.displayName%",
+      "properties": {
+        "sessionFiles.executablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%config.executablePath%"
+        },
+        "sessionFiles.cwdStrategy": {
+          "type": "string",
+          "enum": [
+            "fileFolder",
+            "workspaceRoot",
+            "gitRoot"
+          ],
+          "enumDescriptions": [
+            "%config.cwdStrategy.fileFolder%",
+            "%config.cwdStrategy.workspaceRoot%",
+            "%config.cwdStrategy.gitRoot%"
+          ],
+          "default": "fileFolder",
+          "scope": "resource",
+          "markdownDescription": "%config.cwdStrategy%"
+        },
+        "sessionFiles.allowOutsideWorkspace": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "%config.allowOutsideWorkspace%"
+        },
+        "sessionFiles.openAction": {
+          "type": "string",
+          "enum": [
+            "createAndAttach",
+            "peek"
+          ],
+          "enumDescriptions": [
+            "%config.openAction.createAndAttach%",
+            "%config.openAction.peek%"
+          ],
+          "default": "createAndAttach",
+          "scope": "resource",
+          "markdownDescription": "%config.openAction%"
+        },
+        "sessionFiles.defaults": {
+          "type": "object",
+          "scope": "resource",
+          "additionalProperties": false,
+          "properties": {
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "effort": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                null
+              ],
+              "default": null
+            },
+            "permissionMode": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "addDirs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
+            }
+          },
+          "default": {
+            "model": null,
+            "effort": null,
+            "permissionMode": null,
+            "agent": null,
+            "addDirs": []
+          },
+          "markdownDescription": "%config.defaults%"
+        },
+        "sessionFiles.decorations.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "%config.decorations.enabled%"
+        },
+        "sessionFiles.decorations.showIdle": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "%config.decorations.showIdle%"
+        },
+        "sessionFiles.decorations.propagateToFolders": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "%config.decorations.propagateToFolders%"
+        },
+        "sessionFiles.poll.activeIntervalMs": {
+          "type": "number",
+          "default": 4000,
+          "minimum": 2000,
+          "scope": "machine",
+          "markdownDescription": "%config.poll.activeIntervalMs%"
+        },
+        "sessionFiles.poll.idleIntervalMs": {
+          "type": "number",
+          "default": 15000,
+          "minimum": 2000,
+          "scope": "machine",
+          "markdownDescription": "%config.poll.idleIntervalMs%"
+        },
+        "sessionFiles.poll.useInternalFastPath": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "markdownDescription": "%config.poll.useInternalFastPath%"
+        },
+        "sessionFiles.terminal.gracefulDetach": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "markdownDescription": "%config.terminal.gracefulDetach%"
+        },
+        "sessionFiles.stopOnDelete": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "stop",
+            "keep"
+          ],
+          "default": "ask",
+          "scope": "resource",
+          "markdownDescription": "%config.stopOnDelete%"
+        },
+        "sessionFiles.gitExclude": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "always",
+            "never"
+          ],
+          "default": "ask",
+          "scope": "resource",
+          "markdownDescription": "%config.gitExclude%"
+        },
+        "sessionFiles.logLevel": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warn",
+            "info",
+            "debug",
+            "trace"
+          ],
+          "default": "info",
+          "scope": "machine",
+          "markdownDescription": "%config.logLevel%"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run bundle -- --production",
+    "bundle": "node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "compile": "tsc -p ./",
+    "typecheck": "tsc -p ./ --noEmit",
+    "lint": "eslint src",
+    "test:unit": "npm run compile && node --test \"out/test/unit/**/*.test.js\"",
+    "test:integration": "npm run compile && npm run bundle && node out/test/runIntegration.js",
+    "test": "npm run lint && npm run test:unit"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.13.0",
+    "@types/vscode": "^1.90.0",
+    "@typescript-eslint/eslint-plugin": "^8.24.0",
+    "@typescript-eslint/parser": "^8.24.0",
+    "@vscode/test-electron": "^2.4.1",
+    "esbuild": "^0.25.0",
+    "eslint": "^9.20.0",
+    "mocha": "^11.1.0",
+    "typescript": "^5.7.3"
+  }
+}

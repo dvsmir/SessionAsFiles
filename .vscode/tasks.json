@@ -1,0 +1,27 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "type": "npm",
+      "script": "bundle",
+      "problemMatcher": "$esbuild",
+      "label": "npm: bundle",
+      "detail": "Bundle the extension to dist/extension.js"
+    },
+    {
+      "type": "npm",
+      "script": "watch",
+      "problemMatcher": "$esbuild-watch",
+      "isBackground": true,
+      "label": "npm: watch",
+      "detail": "Rebuild dist/extension.js on change"
+    },
+    {
+      "type": "npm",
+      "script": "test:unit",
+      "problemMatcher": "$tsc",
+      "label": "npm: test:unit",
+      "group": "test"
+    }
+  ]
+}

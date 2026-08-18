@@ -213,6 +213,12 @@ The origin idea, end to end, on all three platforms.
 **Exit criteria:** R-100…R-165, R-200…R-231, R-300…R-305, R-500…R-511 implemented and tested; §10.3
 budgets measured on a 50-file workspace; the R-130 gate green on three platforms.
 
+**One exception, found during step 6:** R-165 (eviction detection) is *not implementable as written* and
+is excluded. Both of its signals — the stderr line and the APC sequence — are in the attach client's
+output, which a `vscode.Terminal` does not expose to its creator; `onDidWriteTerminalData` is still
+proposed. Only `exitStatus` is visible, and it cannot tell a detach, an eviction and a self-exit apart
+(S-3). See `architecture.md` §7 for what is done instead and what would change the answer.
+
 ### M2 — Cockpit (v1.0, Marketplace)
 
 11. **Sessions tree** — grouping and ordering (R-310), row detail from `state.json`'s `detail` per S-7

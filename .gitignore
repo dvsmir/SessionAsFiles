@@ -7,6 +7,9 @@ dist/
 *.vsix
 *.tsbuildinfo
 
+# The VS Code build that @vscode/test-electron downloads for the integration tests.
+.vscode-test/
+
 # Spike scratch space — the findings (.spikes/*.md) ARE committed as the
 # evidence behind cli-contract.md; everything else in there is throwaway.
 .spikes/**/node_modules/
@@ -22,6 +25,11 @@ dist/
 # and how to re-capture it. Note the pattern is `trajectories/*`, not `trajectories/`:
 # git does not descend into an excluded directory, so a negation inside one never matches.
 .spikes/trajectories/*
+!.spikes/trajectories/INDEX.md
+
+# Scratch workspace for the "Run Extension (sandbox folder)" launch config.
+.sandbox/*
+!.sandbox/.gitkeep
 
 # NB: *.session is deliberately NOT listed here. Per Spec.md R-230 those belong
 # in .git/info/exclude (local, uncommitted) — this repo does that for itself too.

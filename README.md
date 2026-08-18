@@ -1,0 +1,120 @@
+# Session Files
+
+A `.session` file is a durable handle to a Claude Code background job.
+
+Open the file → an editor-area terminal running `claude attach <id>`.
+Close the tab → **the job keeps working**.
+Look at the Explorer → a badge tells you what each session is doing.
+
+The file itself holds one thing: the job id on line 1. The name comes from the file name, the state
+comes from the CLI. Everything after the first line break is yours and is never touched.
+
+```
+7c5dcf5d
+Notes, a checklist, whatever — the extension preserves this byte for byte.
+```
+
+Status: **M1 (v0.1, internal).** Developed and verified on Windows 11 with VS Code 1.133 and
+`claude` from `~/.local/bin`. No runtime dependencies, no daemon of its own, no native modules.
+
+## Running it locally (F5)
+
+```powershell
+npm install
+npm run bundle
+```
+
+Then press <kbd>F5</kbd> in VS Code and pick:
+
+- **Run Extension** — opens an Extension Development Host on whatever folder you choose.
+- **Run Extension (sandbox folder)** — opens it on `.sandbox/`, a git-ignored scratch folder in this
+  repo. Use this one first; nothing you do can dirty the working tree.
+
+In the development host:
+
+1. Right-click a folder in the Explorer → **Session: New Session in Folder…**, or run
+   **Session: New Session…** from the palette (<kbd>Ctrl+Shift+P</kbd>).
+2. Give it a name. That name becomes both the file name and the job's `--name`.
+3. The file opens, dispatches `claude --bg --name <name>`, waits for the job to appear in
+   `claude agents --json`, writes the id into line 1, and attaches. First dispatch takes a couple of
+   seconds — the id does not exist until the job does.
+4. Type into the terminal as you would in any Claude session.
+5. **Close the tab.** The badge in the Explorer keeps changing: the job is still working.
+6. Click the file again to re-attach.
+
+`npm run watch` rebuilds the bundle on change; use **Developer: Reload Window** in the development
+host to pick it up.
+
+Everything the extension runs is in the output channel: **Session: Show Log**. Every CLI invocation
+is logged with its argv, cwd, exit code and duration. If something looks wrong, start there, then run
+**Session: Diagnostics** for a report you can paste.
+
+## What works in M1
+
+| | |
+| --- | --- |
+| Create a session in a folder, or beside a file | `Session: New Session in Folder…` |
+| Open / re-attach, one client per job | click the file, or `Session: Open Session` |
+| Close the tab without stopping the job | just close it — this is the whole point |
+| Detach explicitly (graceful, `^Z`) | `Session: Detach` from the terminal tab's context menu |
+| Adopt terminals that survived a window reload | automatic, when `terminal.integrated.enablePersistentSessions` is on |
+| Explorer badges + folder rollup | `!` needs input · `●` working · `✓` done · `✕` failed · `○` idle · `–` stopped |
+| Stop / restart / delete | `Session: Stop`, `Session: Restart`, `Session: Delete Session` |
+| Rename or move the file | the id goes with it; the job stays where it started, and the tooltip says where |
+| Delete the file from the Explorer | asks what to do with the job — `sessionFiles.stopOnDelete` decides |
+| Peek at the raw job log | `Session: Peek Logs` (one CLI call per use — it is not cheap) |
+| Recover a file whose job is gone | `Session: Recover Session` — rebind to a live job, or re-create |
+| Keep session files out of git | offered once per workspace; writes `*.session` to `.git/info/exclude` |
+
+Not in M1 (M2 and later): the sessions tree view, the status bar item, notifications on state change,
+sending a first prompt from the file, worktrees, `--resume`.
+
+## Settings worth knowing
+
+| Setting | Default | |
+| --- | --- | --- |
+| `sessionFiles.executablePath` | *(auto)* | Set this if `claude` is not on `PATH`. An explicit path is never second-guessed. |
+| `sessionFiles.cwdStrategy` | `fileFolder` | Where the job runs: the file's folder, the workspace root, or the enclosing git root. |
+| `sessionFiles.openAction` | `createAndAttach` | `peek` shows the command and waits for you to confirm instead of dispatching. |
+| `sessionFiles.defaults` | all null | `model`, `effort`, `permissionMode`, `agent`, `addDirs` for new sessions. |
+| `sessionFiles.stopOnDelete` | `ask` | What happens to a running session when its file is deleted. `keep` never asks. |
+| `sessionFiles.poll.activeIntervalMs` | `4000` | One `claude agents --json --all` per tick, never one per session. Clamped to ≥ 2000 ms. |
+| `sessionFiles.logLevel` | `info` | `debug` adds captured stdout/stderr for every invocation. |
+
+Polling stops entirely when the window loses focus, and never starts if no `.session` file in the
+workspace is bound to a job.
+
+## Tests
+
+```powershell
+npm run test:unit          # node:test, no extension host, ~150 ms
+npm run test:integration   # downloads VS Code, runs in a real extension host
+npm run lint
+```
+
+The unit tests cover the parts where a mistake is silent: the file format's byte preservation, the
+`agents --json` parser (three hazards, each of which alone stops every dispatch from ever binding),
+the state derivation cross-product, and every argv construction site.
+
+The integration suite contains the **release gate**: dispatch a real job, attach, close the tab, and
+prove the job is *still doing work* afterwards. If that test fails, the product does not work,
+whatever else passes. The same suite covers the two destructive paths — renaming a bound file, and
+deleting one under each `stopOnDelete` policy — because "the job quietly died" is not something a unit
+test can notice. All of it uses `--exec` shell jobs, which cost no tokens, and needs Git Bash on
+Windows (the CLI runs `--exec` strings through it).
+
+## How it talks to Claude Code
+
+Only through documented commands plus `claude agents --json` — no daemon socket, no screen scraping,
+nothing written into `~/.claude`. Files under `~/.claude` are read for three narrow purposes only
+(trigger a poll, enrich a tooltip, check whether a transcript exists), and never to decide what state
+a session is in.
+
+Nothing is ever run through a shell. `claude.cmd` / `claude.ps1` shims are read and followed to the
+real `claude.exe`, or to the Node script they wrap, which is then spawned as `node.exe <script> …` —
+argv only, `shell: false`, always. The only value taken from a file that can reach an argument is a
+6–8 character hex id.
+
+`docs/cli-contract.md` records what was measured about the CLI and what is still unknown;
+`docs/architecture.md` records how the extension is built; `Spec.md` is the requirement list the
+`R-nnn` numbers in the source refer to.

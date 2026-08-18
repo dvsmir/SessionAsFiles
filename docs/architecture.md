@@ -249,6 +249,19 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
 - **Eviction detection** (R-165): our client exiting with **code 0** plus stderr `Session opened in
   another window`, or the APC sequence `ESC _ cc-detach-msg;E<reason> ESC \`. Indistinguishable from a
   clean exit if only the code is checked — and it **MUST NOT** be reported as a crash.
+
+  **Not implementable as written, and M1 does not implement it** (found while building the attachment
+  manager). Both signals live in the client's *output*: a `vscode.Terminal` created with
+  `shellPath`/`shellArgs` gives no access to its stdout or stderr — there is no read API, and
+  `onDidWriteTerminalData` remains proposed, so an extension cannot see the stderr line or the APC
+  sequence at all. Only `exitStatus` is observable, and it is `{code: 0, reason: 3}` for a detach, an
+  eviction and a self-exit alike (S-3). The one usable signal is therefore the advisory attach registry
+  (`attachLocks`): if another window's lock for the job appeared after ours, our client leaving was
+  probably an eviction. That is a guess about *another window*, never about a terminal user attaching by
+  hand (R-164 — an attach leaves no trace anywhere), which is why nothing here asserts it. What M1 does
+  instead: the exit is logged verbatim and uninterpreted, and no closed attachment is ever reported as a
+  crash. Reconsider if `onDidWriteTerminalData` is finalised, or if the CLI grows a way to ask who is
+  attached.
 - **Reload restoration** (R-134): open attachments are recorded in `workspaceState` as
   `{file, jobId, terminalName}`. Restoration is real but **conditional and lossy** ⚠️→✅ (S-2), so the
   activation algorithm is fixed:

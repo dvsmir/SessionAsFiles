@@ -1,0 +1,130 @@
+/**
+ * Every argument list the extension ever spawns. Pure, so the security rules are unit-testable
+ * without a process:
+ *
+ *  - No shell, anywhere: these are argv arrays for `shell: false` against a **native executable**
+ *    (R-610, R-701). `spawn('cmd.exe', ['/c', …])` satisfies the letter of "argv array" and is still
+ *    injection-vulnerable — a bare `&&` element passes through unquoted and executes (S-9).
+ *  - Dispatch flags come only from settings, plus the file's *name* and *folder* — never its
+ *    contents (R-200, R-620).
+ *  - `--dangerously-skip-permissions` is not constructible from anything (R-621).
+ *  - The only file-derived value that can reach an argv array is an id matching `[0-9a-f]{6,8}`
+ *    (R-613), enforced by {@link assertJobId}.
+ */
+
+import { assertJobId } from './ids';
+
+export type DispatchDefaults = {
+  model?: string | null;
+  effort?: string | null;
+  permissionMode?: string | null;
+  agent?: string | null;
+  addDirs?: string[];
+};
+
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/** Modes that need a confirmation before the first dispatch that uses them (R-622). */
+export const ELEVATED_PERMISSION_MODES = ['auto', 'dontAsk', 'bypassPermissions'];
+
+/** Flags the extension must never construct, at any setting (R-621). */
+const FORBIDDEN = /^--(allow-)?dangerously-skip-permissions$/i;
+
+function flagValue(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (trimmed === '' || trimmed.startsWith('-')) {
+    // A value that looks like a flag would be consumed as one. Drop it rather than pass it on: the
+    // root command silently accepts unknown flags, so a mistake here would fail *invisibly* (§9).
+    return undefined;
+  }
+  return trimmed;
+}
+
+/**
+ * `claude --bg` with no prompt — the creation path (R-110, R-111). No prompt is ever synthesised
+ * (R-103, R-630).
+ */
+export function buildDispatchArgs(name: string, defaults: DispatchDefaults): string[] {
+  const args = ['--bg', '--name', name];
+
+  const model = flagValue(defaults.model);
+  if (model) {
+    args.push('--model', model);
+  }
+  const effort = flagValue(defaults.effort);
+  if (effort && (EFFORTS as readonly string[]).includes(effort)) {
+    // `--effort` does *not* validate its argument (S-5: `--effort ultra` was accepted and ran), so
+    // the extension validates it here or a typo silently changes behaviour.
+    args.push('--effort', effort);
+  }
+  const permissionMode = flagValue(defaults.permissionMode);
+  if (permissionMode) {
+    args.push('--permission-mode', permissionMode);
+  }
+  const agent = flagValue(defaults.agent);
+  if (agent) {
+    args.push('--agent', agent);
+  }
+  for (const dir of defaults.addDirs ?? []) {
+    const value = flagValue(dir);
+    if (value) {
+      args.push('--add-dir', value);
+    }
+  }
+
+  for (const arg of args) {
+    if (FORBIDDEN.test(arg)) {
+      throw new Error(`refusing to construct ${arg}`);
+    }
+  }
+  return args;
+}
+
+/** The attach client: the whole of it (R-120). */
+export function buildAttachArgs(jobId: string): string[] {
+  return ['attach', assertJobId(jobId)];
+}
+
+export function buildAgentsArgs(): string[] {
+  // Always `--all`: it is measured free (430 vs 436 ms) and is the only way to get a deterministic
+  // row set. Filtering happens in-process (R-803).
+  return ['agents', '--json', '--all'];
+}
+
+export function buildStopArgs(jobId: string): string[] {
+  return ['stop', assertJobId(jobId)];
+}
+
+export function buildRemoveArgs(jobId: string): string[] {
+  return ['rm', assertJobId(jobId)];
+}
+
+/** Restart is a plain `respawn`: identity-preserving, so the binding never needs rewriting (S-5). */
+export function buildRespawnArgs(jobId: string): string[] {
+  return ['respawn', assertJobId(jobId)];
+}
+
+export function buildLogsArgs(jobId: string): string[] {
+  return ['logs', assertJobId(jobId)];
+}
+
+export function buildDaemonStatusArgs(): string[] {
+  return ['daemon', 'status'];
+}
+
+export function buildVersionArgs(): string[] {
+  return ['--version'];
+}
+
+export function buildDoctorArgs(): string[] {
+  return ['doctor'];
+}
+
+/** Human-readable rendering of a command line for the placeholder and the log (R-118, R-501). */
+export function renderCommand(executable: string, args: readonly string[]): string {
+  const parts = [executable, ...args].map((part) => (/\s/.test(part) ? JSON.stringify(part) : part));
+  return parts.join(' ');
+}

@@ -1,0 +1,112 @@
+/**
+ * State derivation: `(row, extension-side facts) → derived state`. Pure and total (R-304), so the
+ * whole cross-product is unit-testable without an extension host.
+ *
+ * Two rules here are counter-intuitive and both are forced by measurement (S-10):
+ *
+ *  - `state: 'blocked'` is **overloaded** across three unrelated situations (an agent awaiting its
+ *    first prompt, an `--exec` job whose shell exited, and any job whose internal `tempo` is
+ *    blocked) and `--json` exposes nothing that separates them. So `blocked` alone renders neutrally
+ *    (R-305) — crying wolf on every idle session is worse than a missed badge.
+ *  - `pid` absence is orthogonal to state: it means "parked", never "died" (R-303, R-136). It is
+ *    also absent for the first ~2 s of every job and permanently for every `--exec` job.
+ */
+
+import type { AgentRow } from './rows';
+
+export type DerivedState =
+  | 'working'
+  | 'needs-input'
+  | 'idle'
+  | 'awaiting-first'
+  | 'done'
+  | 'failed'
+  | 'stopped'
+  | 'dangling'
+  | 'unbound'
+  | 'unknown';
+
+export type Facts = {
+  /** Does a transcript exist for this session yet? A never-prompted session has none (R-152). */
+  hasTranscript: boolean;
+  /** Has *this extension* ever dispatched a prompt for this file? Nothing in v1 ever does (R-630). */
+  everPrompted: boolean;
+  /** `state.json`'s advisory `needs` string. Tier 2: may only promote to needs-input (R-305). */
+  needs?: string;
+};
+
+export type Derived = {
+  state: DerivedState;
+  /** `pid` absent — render dimmed with a tooltip, never as its own alarming state (R-303). */
+  parked: boolean;
+  /** What produced a `needs-input`, so the reason can be shown and Tier 1 evidence logged once. */
+  evidence?: 'row-status' | 'row-waiting-for' | 'state-json-needs';
+  /**
+   * True when the row itself carried `status: 'waiting'` or `waitingFor` — never observed on a
+   * background row. The caller logs the first occurrence once at debug level so R-305's undetermined
+   * case can be closed from real usage instead of another spike.
+   */
+  tier1Evidence: boolean;
+};
+
+const NO_FACTS: Facts = { hasTranscript: false, everPrompted: false };
+
+/** The `needs` string the CLI uses for "never prompted", which must not raise a warning (R-302). */
+const NEEDS_FIRST_PROMPT = /send a prompt to start/i;
+
+export function derive(row: AgentRow | undefined, facts: Facts = NO_FACTS, bound = false): Derived {
+  if (!row) {
+    // A bound file whose job is absent from `--json --all` is dangling; it renders `?` and waits for
+    // the user, because recovery must never run automatically (R-151).
+    return { state: bound ? 'dangling' : 'unbound', parked: false, tier1Evidence: false };
+  }
+
+  const parked = row.pid == null;
+
+  switch (row.state) {
+    case 'working':
+      return { state: 'working', parked, tier1Evidence: false };
+    case 'done':
+      return { state: 'done', parked, tier1Evidence: false };
+    case 'failed':
+      return { state: 'failed', parked, tier1Evidence: false };
+    case 'stopped':
+      return { state: 'stopped', parked, tier1Evidence: false };
+    case 'blocked':
+      return deriveBlocked(row, facts, parked);
+    default:
+      // Unknown future enum value: neutral, never a crash and never a failure (R-713).
+      return { state: 'unknown', parked, tier1Evidence: false };
+  }
+}
+
+function deriveBlocked(row: AgentRow, facts: Facts, parked: boolean): Derived {
+  // Tier 1 evidence: forward-compatible and currently never emitted on background rows.
+  if (row.status === 'waiting') {
+    return { state: 'needs-input', parked, evidence: 'row-status', tier1Evidence: true };
+  }
+  if (row.waitingFor && row.waitingFor.trim() !== '') {
+    return { state: 'needs-input', parked, evidence: 'row-waiting-for', tier1Evidence: true };
+  }
+
+  // No `pid` on a blocked row means an `--exec` shell job sitting at a prompt, not an agent that
+  // needs anything. In v1 this only ever appears as an orphan row.
+  if (parked) {
+    return { state: 'idle', parked, tier1Evidence: false };
+  }
+
+  const needs = facts.needs?.trim();
+  if (needs && !NEEDS_FIRST_PROMPT.test(needs)) {
+    // Tier 2 evidence: advisory, tooltip-grade, and only ever a promotion. Losing it degrades to
+    // the neutral rendering rather than to a wrong one.
+    return { state: 'needs-input', parked, evidence: 'state-json-needs', tier1Evidence: false };
+  }
+
+  if (!facts.everPrompted && !facts.hasTranscript) {
+    // The discriminator is our own knowledge, corroborated by the absent transcript — `--json` has
+    // no field for it (R-302).
+    return { state: 'awaiting-first', parked, tier1Evidence: false };
+  }
+
+  return { state: 'idle', parked, tier1Evidence: false };
+}

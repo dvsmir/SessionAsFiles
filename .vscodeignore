@@ -1,0 +1,14 @@
+.vscode/**
+.spikes/**
+.claude/**
+.git*
+docs/**
+out/**
+src/**
+node_modules/**
+esbuild.js
+eslint.config.mjs
+tsconfig.json
+Spec.md
+**/*.map
+**/*.ts

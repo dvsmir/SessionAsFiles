@@ -1,0 +1,47 @@
+/**
+ * Activation smoke test. Cheap, and it catches the class of mistake that is invisible until F5: a
+ * command contributed in the manifest but never registered, or an activation path that throws before
+ * anything is wired up.
+ */
+
+import * as assert from 'assert';
+import * as vscode from 'vscode';
+
+import { EXTENSION_ID } from './support';
+
+suite('activation', () => {
+  test('the extension is installed and activates', async () => {
+    const extension = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(extension, `extension ${EXTENSION_ID} not found`);
+    await extension.activate();
+    assert.equal(extension.isActive, true);
+  });
+
+  test('every contributed command is actually registered', async () => {
+    const extension = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(extension);
+    await extension.activate();
+
+    const manifest = extension.packageJSON as { contributes?: { commands?: { command: string }[] } };
+    const contributed = (manifest.contributes?.commands ?? []).map((entry) => entry.command);
+    assert.ok(contributed.length > 0, 'no commands in the manifest');
+
+    const registered = new Set(await vscode.commands.getCommands(true));
+    const missing = contributed.filter((command) => !registered.has(command));
+    assert.deepEqual(missing, [], `contributed but not registered: ${missing.join(', ')}`);
+  });
+
+  test('the custom editor claims *.session', () => {
+    const extension = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(extension);
+    const manifest = extension.packageJSON as {
+      contributes?: { customEditors?: { viewType: string; selector: { filenamePattern: string }[] }[] };
+    };
+    const editor = manifest.contributes?.customEditors?.[0];
+    assert.equal(editor?.viewType, 'sessionFiles.session');
+    assert.deepEqual(
+      editor?.selector.map((s) => s.filenamePattern),
+      ['*.session'],
+    );
+  });
+});
