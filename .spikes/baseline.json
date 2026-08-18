@@ -1,0 +1,91 @@
+[
+  {
+    "pid": 25468,
+    "cwd": "C:\\Users\\Dmitriy.Smirnov\\Projects\\SessionAsFiles",
+    "kind": "interactive",
+    "startedAt": 1787062801015,
+    "sessionId": "6cf61cb7-f309-4d9f-8ed9-8960379f9511",
+    "name": "sessionasfiles-81",
+    "status": "busy"
+  },
+  {
+    "pid": 159784,
+    "cwd": "c:\\Users\\Dmitriy.Smirnov\\AI workspace",
+    "kind": "interactive",
+    "startedAt": 1787062940743,
+    "sessionId": "46c3cbd1-40f4-4c61-bd88-31219889fe82",
+    "name": "ai-workspace-54"
+  },
+  {
+    "pid": 149216,
+    "cwd": "c:\\Users\\Dmitriy.Smirnov\\AI workspace",
+    "kind": "interactive",
+    "startedAt": 1787062940747,
+    "sessionId": "46c3cbd1-40f4-4c61-bd88-31219889fe82",
+    "name": "ai-workspace-9d"
+  },
+  {
+    "pid": 164788,
+    "cwd": "c:\\Users\\Dmitriy.Smirnov\\AI workspace",
+    "kind": "interactive",
+    "startedAt": 1787062940760,
+    "sessionId": "46c3cbd1-40f4-4c61-bd88-31219889fe82",
+    "name": "ai-workspace-f6"
+  },
+  {
+    "pid": 164348,
+    "cwd": "c:\\Users\\Dmitriy.Smirnov\\AI workspace",
+    "kind": "interactive",
+    "startedAt": 1787062940764,
+    "sessionId": "46c3cbd1-40f4-4c61-bd88-31219889fe82",
+    "name": "ai-workspace-ae"
+  },
+  {
+    "pid": 170876,
+    "cwd": "c:\\Users\\Dmitriy.Smirnov\\AI workspace",
+    "kind": "interactive",
+    "startedAt": 1787062940772,
+    "sessionId": "46c3cbd1-40f4-4c61-bd88-31219889fe82",
+    "name": "ai-workspace-2f"
+  },
+  {
+    "pid": 156420,
+    "cwd": "c:\\Users\\Dmitriy.Smirnov\\AI workspace",
+    "kind": "interactive",
+    "startedAt": 1787062942844,
+    "sessionId": "46c3cbd1-40f4-4c61-bd88-31219889fe82",
+    "name": "ai-workspace-41"
+  },
+  {
+    "pid": 134884,
+    "cwd": "c:\\Users\\Dmitriy.Smirnov\\AI workspace",
+    "kind": "interactive",
+    "startedAt": 1787062943097,
+    "sessionId": "46c3cbd1-40f4-4c61-bd88-31219889fe82",
+    "name": "ai-workspace-71"
+  },
+  {
+    "pid": 42052,
+    "cwd": "c:\\Users\\Dmitriy.Smirnov\\AI workspace",
+    "kind": "interactive",
+    "startedAt": 1787062943128,
+    "sessionId": "46c3cbd1-40f4-4c61-bd88-31219889fe82",
+    "name": "ai-workspace-4e"
+  },
+  {
+    "pid": 120548,
+    "cwd": "c:\\Users\\Dmitriy.Smirnov\\AI workspace",
+    "kind": "interactive",
+    "startedAt": 1787062943147,
+    "sessionId": "46c3cbd1-40f4-4c61-bd88-31219889fe82",
+    "name": "ai-workspace-36"
+  },
+  {
+    "pid": 133940,
+    "cwd": "c:\\Users\\Dmitriy.Smirnov\\AI workspace",
+    "kind": "interactive",
+    "startedAt": 1787062943190,
+    "sessionId": "46c3cbd1-40f4-4c61-bd88-31219889fe82",
+    "name": "ai-workspace-51"
+  }
+]

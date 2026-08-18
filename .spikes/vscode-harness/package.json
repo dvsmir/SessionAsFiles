@@ -1,0 +1,24 @@
+{
+  "name": "sessionasfiles-spike-harness",
+  "displayName": "SessionAsFiles Spike Harness",
+  "description": "Throwaway harness for research spikes S-2 (editor-area terminal restoration across reload) and S-3 (Ctrl+Z through conpty).",
+  "version": "0.0.1",
+  "publisher": "spike",
+  "private": true,
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      { "command": "spike.createTerminal", "title": "Spike: Create editor-area terminal (--version)" },
+      { "command": "spike.createAttachTerminal", "title": "Spike: Create editor-area attach terminal" },
+      { "command": "spike.sendCtrlZ", "title": "Spike: Send Ctrl+Z (\\x1a) to first terminal" },
+      { "command": "spike.dump", "title": "Spike: Dump observation snapshot" },
+      { "command": "spike.reload", "title": "Spike: Reload window" }
+    ]
+  }
+}

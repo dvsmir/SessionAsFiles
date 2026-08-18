@@ -46,8 +46,8 @@ almost all of the risk.
 | --- | --- | --- |
 | A session that outlives any terminal | `claude --bg` → session hosted by a per-user **supervisor** process | ✅ |
 | Attach a live TUI to it from anywhere | `claude attach <id>` | ✅ |
-| Detach without stopping it | `←`, `Ctrl+Z`, `/exit`, `Ctrl+C`×2 — and killing the client's pty | 📄 |
-| Machine-readable status | `claude agents --json` → `state`, `status`, `waitingFor` | ✅ |
+| Detach without stopping it | `←`, `Ctrl+Z`, `/exit`, `Ctrl+C`×2 — and killing the client's pty | ✅ `Ctrl+Z` and the pty kill; 📄 the rest |
+| Machine-readable status | `claude agents --json --all` → `state`, plus optional `status`/`pid` and the full `sessionId` | ✅ |
 | Lifecycle control | `claude stop` / `rm` / `respawn` / `logs` / `daemon status` | ✅ |
 
 So this extension contains **no pseudo-terminal, no daemon, no native modules, no bundled binaries.**
@@ -158,8 +158,10 @@ corollaries, both verified:
 - `claude attach` accepts the **short id or a prefix of it (≥6 chars)** — *not* the full UUID, *not*
   the session name ✅. So the short id is exactly what a session file must hold, and it cannot be
   derived at attach time.
-- The short id is the first 8 hex characters of the conversation UUID (4/4 observed: `020693ec` ↔
-  `020693ec-717e-…`) — used as a **recovery hint only, never as identity or state** (R-203).
+- The short id is the first 8 hex characters of the conversation UUID (**11/11** distinct pairs observed
+  ✅ S-10, across `--exec`, prompted, unprompted and other agents' jobs; corroborated at the source by
+  `state.json`'s `daemonShort` beside its `sessionId`) — used as a **recovery hint only, never as
+  identity or state** (R-203).
 
 ---
 
@@ -180,7 +182,7 @@ either derivable or not worth persisting:
 | --- | --- |
 | `name` | **The file name** — `fix-token-refresh.session` → `fix-token-refresh` |
 | `cwd` | The folder the file sits in (§5.3); `claude agents --json` also reports each job's cwd ✅ |
-| `conversation` (UUID) | The CLI while the job lives; recovered by prefix when it doesn't (R-202) |
+| `conversation` (UUID) | The job row's `sessionId` ✅ while the job lives; for a dangling file, by transcript prefix (R-202) |
 | `createdAt` | The job row's `startedAt` ✅ |
 | `cliVersion` | Nothing — with one line of content there is no format to migrate |
 | `model`, `effort`, `permissionMode`, `agent`, `addDirs`, `tools`, `mcpConfig`, `settings`, `env`, `worktree` | `sessionFiles.defaults` at dispatch, and the session itself afterwards (§4.2) |
@@ -192,12 +194,20 @@ either derivable or not worth persisting:
   the canonical bare 8-hex short id — a UUID or `id:` form is normalised to it once resolved — and
   everything below that line is left untouched (R-220). A file the extension creates from scratch is
   exactly the id plus one newline.
-- R-202 The conversation UUID **MUST NOT** be stored. It is resolved when needed: from the live job
-  while one exists, and for a dangling file by best-effort transcript lookup (R-203), falling back to a
-  quick-pick of the transcripts in that folder.
-- R-203 The short id being the first 8 hex characters of the conversation UUID (4/4 observed ✅) is a
-  **recovery hint only**. It **MUST NOT** determine identity, state or any lifecycle decision, and every
-  path that uses it **MUST** have a working fallback for when the prefix matches nothing.
+- R-202 The conversation UUID **MUST NOT** be stored — and it needs no recovery machinery, because
+  **`claude agents --json` carries `sessionId` (the full conversation UUID) on every background row** ✅
+  (S-10). It is read straight from the row.
+  *Premise correction:* R-202 previously designed a transcript-globbing fallback to reconstruct the UUID.
+  That is **deleted** — it was not merely redundant but could never have worked where it was needed: a
+  `--exec` job and a not-yet-prompted agent job have **no transcript at all** (R-152), so globbing would
+  have returned nothing in precisely the cases it existed for. For a *dangling* file (no row), the UUID is
+  reconstructed arithmetically instead: `id === sessionId.slice(0, 8)` in **11/11** observed pairs,
+  corroborated by `daemonShort` in `state.json` — and where a full UUID is genuinely required with no row,
+  the honest answer is a transcript quick-pick, not a guess.
+- R-203 The short-id ↔ UUID prefix relation (**11/11** observed ✅) **MUST NOT** determine identity, state
+  or any lifecycle decision, and any path relying on it **MUST** degrade gracefully. It is now used only
+  in one direction — deriving the *lookup prefix* for a dangling file — since the live case reads
+  `sessionId` directly (R-202).
 
 ### 4.2 Where per-session configuration went
 
@@ -239,10 +249,20 @@ retired. There are no fields.)*
 - R-221 If the file is open as a `TextDocument`, write via `WorkspaceEdit` so unsaved user edits are
   not clobbered. Otherwise write via `workspace.fs` with compare-and-swap on a content hash; on
   mismatch re-read, re-apply, retry once, then raise `FILE_CONFLICT`.
-- R-222 Binding resolution after dispatch **MUST** use `claude agents --json` as the authority,
+- R-222 Binding resolution after dispatch **MUST** use `claude agents --json --all` as the authority,
   matching `kind==='background'` ∧ `cwd` ∧ `name` ∧ `startedAt ≥ dispatchTime`, newest first. The
   `backgrounded · <id> · <name>` stdout line **MAY** be a fast path but **MUST NOT** be the only
-  mechanism.
+  mechanism. Three verified constraints (S-10), each of which silently breaks a naïve implementation:
+  - `startedAt` is a **JSON number (epoch ms)**, so the comparison is numeric against `Date.now()`. The
+    ISO example previously recorded here would have compared number to string — `NaN >= …` → always
+    `false` — and no dispatch would *ever* have bound.
+  - `startedAt` **mutates once** after the row appears (+1289 ms observed). A `>=` filter tolerates it,
+    but it **MUST NOT** be cached, diffed on, or used as an identity key; match on `id`/`sessionId`.
+  - The **key set is not stable**: `pid` and `status` are absent ~1 s after dispatch and present by ~4 s,
+    so the parser **MUST** treat them as optional or it will throw on this very poll. Dispatch exit code
+    is not a signal either — `--bg` always exits 0 (§5.11).
+  Success also **MUST NOT** be inferred from `state.json`'s `output.result`/`output.detail`, which are
+  generated summaries and were observed to read `"NONE"` for a session that had in fact replied ✅ (S-4).
 - R-223 Opening a file that already has a valid binding **MUST NOT** modify it. Opening must never
   dirty the working tree.
 
@@ -272,7 +292,7 @@ open file
   │
   ├─ already attached in this window?  ── yes ─► reveal that terminal, dispose the new tab (R-130)
   │
-  ├─ attached in another window?       ── yes ─► §5.8: Peek logs / Attach anyway / Cancel
+  ├─ attached in another window?       ── yes ─► §5.8: Peek logs / Take over here / Cancel
   │
   ├─ bound + job exists?               ── yes ─► claude attach <job>                    (R-120)
   │
@@ -326,27 +346,109 @@ open file
 - R-122 The tab name **MUST** be the file's basename (not `bash`, not the job id). The tab icon
   **SHOULD** carry the state colour at creation; live changes are reflected in the Explorer badge,
   tree and status bar, because terminal icons are immutable after creation.
+- R-122a **The tab name is load-bearing, not cosmetic** (S-2): it is the *only* attachment identity that
+  survives a window reload, and R-134a makes it the sole adoption key. It therefore **MUST** be unique
+  among the open attachments of a window. Two session files with the same basename in different folders
+  collide, so on collision the extension **MUST** disambiguate — append the parent folder name, then a
+  counter — and **MUST** store the disambiguated string as the `terminalName` in `workspaceState`
+  (R-134), since the stored name, not the basename, is what adoption matches on.
 - R-123 Attach failures (`No job matching '<id>'`, supervisor restarting, the CLI's own 60 s wait
   timeout 📄) **MUST** be classified per §5.11, not left as raw terminal output.
 - R-124 The extension **MUST NOT** write to an attached terminal's stdin except for explicit user
-  commands (detach, send selection). It never drives the TUI speculatively.
+  commands (detach, send selection). It never drives the TUI speculatively. The `\x1a` of R-132 **is**
+  such a command — an explicit `Sessions: Detach` — and is the only control character the extension ever
+  writes; naming it here removes the apparent contradiction.
 
 ### 5.5 Closing, detaching, reloading
 
 The requirement the whole idea rests on, stated exhaustively.
 
 - R-130 Closing the tab **MUST NOT** stop the job. Killing the attach client's pty is safe by
-  design — the job is a supervisor child, not a terminal child 📄. No interception is attempted.
+  design — the job is a supervisor child, not a terminal child ✅. No interception is attempted.
+  *Verified (S-1, CLI 2.1.234):* one job survived **nine** successive client terminations — hard
+  `Stop-Process -Force` kills and CLI-initiated evictions alike — with `pid`, `status` and `state`
+  identical at every poll, and stayed listed and idle after every client was gone. It ended only on an
+  explicit `claude stop <id>`. Client lifetime and agent lifetime are fully decoupled. *Caveat:*
+  verified against an idle job, not one mid-inference. *Corroborated independently (S-3):* a whole
+  VS Code window was repeatedly hard-killed with `Stop-Process -Force`, attach client included, and the
+  job stayed `working` — and the process table shows the structural reason D-5 holds: the job's
+  `--bg-pty-host` is a child of `claude daemon run`, while the attach client is a child of VS Code. Two
+  independent process trees.
 - R-131 On the first close in a workspace, show a one-time (remembered) notification: *"fix-auth is
   still running in the background."* with Show Sessions / Don't show again.
-- R-132 `Sessions: Detach` **SHOULD** detach gracefully — write `\x1a` (Ctrl+Z), wait up to 2 s for
-  the client to exit, then dispose the terminal. Behind `terminal.gracefulDetach` (default on), with
-  hard-dispose fallback, since hard dispose is documented-safe anyway. 🔬 S-3.
+- R-132 `Sessions: Detach` **MUST** detach gracefully: write `\x1a` (Ctrl+Z) via
+  `terminal.sendText('\x1a', false)` — `addNewLine` **MUST** be `false` — then wait up to 2 s for the
+  terminal to leave `window.terminals`, then dispose it unconditionally. Behind
+  `terminal.gracefulDetach` (default on), with hard dispose as the fallback and as the whole behaviour
+  when the setting is off; hard dispose is independently safe (R-130).
+  *Verified (S-3, CLI 2.1.234, VS Code 1.133.0):* `\x1a` **is** delivered through the Windows conpty
+  and the `claude attach` client exits in **593–770 ms** across 4/4 runs — including on a terminal
+  adopted after a window reload (R-134) — while the job's row keeps `state: "working"` with `pid`,
+  `startedAt` and `sessionId` unchanged. The exit is a real detach, not a takeover: with stderr
+  captured, a Ctrl+Z exit wrote **nothing**, whereas a forced eviction through the same wrapper wrote
+  `Session opened in another window`, and an OS-level poller saw a single client drop to zero with no
+  replacement. The 2 s budget carries ~2.6× headroom over the slowest observed detach.
+- R-132a **Intent MUST NOT be inferred from `exitStatus`.** The extension **MUST NOT** use
+  `TerminalExitStatus` to decide whether its detach succeeded, and **MUST NOT** treat any exit status as
+  an error. *Verified (S-3):* `{code: 0, reason: 3}` (`TerminalExitReason.User`) was observed
+  identically for a graceful Ctrl+Z detach, for an eviction by another window, and for a client that
+  exited on its own. The success condition is only *"the terminal left `window.terminals` within the
+  timeout"*. `reason: 1` (`Shutdown`) is the one unambiguous value and means the window itself is
+  closing — the extension **MUST** then suppress the R-131 notification and skip reconciliation
+  (R-134d). Involuntary detachment is recognised by S-1's stderr text and APC marker, never by the exit
+  code.
+- R-132b **The 2 s wait MUST be a timeout, not a race.** Implement as `window.onDidCloseTerminal` plus a
+  timer, with the dispose running in **both** branches, so a client that ignores `\x1a` (an older CLI, a
+  wedged TUI) still yields a closed tab. Timing out **MUST NOT** be surfaced as an error: the outcome is
+  identical to hard dispose, which never harms the job. *Caveat (S-3):* a client's death takes the whole
+  conpty process tree with it — a wrapper script's post-`attach` lines never ran — so no cleanup may be
+  hung off the client exiting.
 - R-133 `Sessions: Stop Session` (`claude stop`) is the **only** extension action that stops a job,
   and **MUST** be confirmed when the state is `working`.
-- R-134 On window reload or reopen, for every session file that had an open tab, the extension
-  **MUST** restore a working attachment — either VS Code's reconnected terminal or a fresh attach
-  (cheap and idempotent). Tracked in `workspaceState`. 🔬 S-2.
+- R-134 On window reload or reopen, for every session file recorded as having an open tab, the extension
+  **MUST** end up with **exactly one** working attachment — either VS Code's reconnected terminal or a
+  fresh attach (cheap and idempotent). Recorded in `workspaceState` as `{ file, jobId, terminalName }`.
+  *Verified (S-2, VS Code 1.133.0):* an editor-area terminal created per R-120 **does** survive
+  `reloadWindow` — the same OS process (`processId` byte-identical across three extension-host
+  transitions, corroborated outside VS Code against the process table), reachable through
+  `window.terminals` on the new host, and still writable (a `sendText` to the adopted handle reached the
+  real process in 593 ms). But restoration is **conditional** and **lossy**, so the algorithm is fixed by
+  R-134a–R-134d.
+- R-134a **Adoption MUST key on `Terminal.name`, never on `creationOptions`.** *Verified (S-2):* after a
+  reload the same `Terminal` reports `creationOptions.shellPath = "C:\Program Files\PowerShell\7\pwsh.exe"`
+  — the *default profile*, not the process actually running — with a different key set
+  (`["name","shellPath","shellArgs","cwd","env","hideFromUser","titleTemplate"]` instead of the
+  `["location","shellPath","shellArgs","name"]` that was passed), and `location` gone entirely. So
+  `shellArgs` can no longer yield the job id, and **any design that recovers the id from
+  `creationOptions` after a reload is broken**. `window.tabGroups` is **not** an alternative source:
+  `TabInputTerminal` exposes no properties at all (`Object.keys(input).length === 0` in every observed
+  tab; the 1.133.0 typings declare only a constructor), so a tab can be matched only by `label`, which is
+  what `Terminal.name` already gives. R-122's tab-name rule is therefore **load-bearing for
+  restoration**, not cosmetic — hence R-122a's uniqueness and disambiguation requirement, which this
+  requirement depends on.
+- R-134b **Adoption MUST be gated on the persistence setting.** On activation the extension **MUST** read
+  `terminal.integrated.enablePersistentSessions` via `inspect()` and skip adoption entirely when it is
+  effectively `false`, going straight to a fresh attach. *Verified (S-2):* with the setting `false` a
+  reload leaves `window.terminals.length === 0` **and** `tabGroups` empty, both terminals having closed
+  with `TerminalExitReason.Shutdown` — nothing survives, not even the tab. The default is `true`, so the
+  adoption path is available **by default, not by choice**, and **MUST NOT** be assumed.
+- R-134c **An adopted terminal is a candidate, not a success.** The extension **MUST** confirm the
+  attachment is live before adopting, and **MUST** create a fresh `claude attach` if confirmation fails.
+  `Terminal.state.shell` is an acceptable check (observed `"claude"` for a real attach client, `"pwsh"`
+  for an unrelated one) but **MUST** be treated as **eventually consistent**: it was absent at t+0 after
+  a reopen and present by t+3 s, so the check **MUST** be driven by `window.onDidChangeTerminalState`
+  with a timeout, never sampled once. Falling back is cheap and safe — `claude attach` is an idempotent
+  client (S-1), and at worst it evicts a stale client of the same job.
+- R-134d **Reconcile; do not assume the window is empty.** At activation the window may hold editor-area
+  terminals the extension did not create in this session, from two distinct causes. *Verified (S-2):*
+  reload and reopen are **different mechanisms** — a graceful `closeWindow` kills the attach client
+  (`Shutdown`) and the relaunch **re-executes the original command line**, yielding a brand-new
+  `claude attach <id>` process with tab and name preserved (16468→162500, reproduced 148596→135416), so a
+  live attachment may exist *before* the restore logic runs and the extension **MUST NOT** create a
+  second one for the same job. Separately, after abnormally terminated windows, activations saw up to
+  **two** extra editor-area terminals named `pwsh` with default-profile `creationOptions` that the
+  extension never created; these **MUST** be ignored (the name test suffices) and **MUST NOT** be
+  disposed, since the extension does not own them.
 - R-135 After a reboot, jobs are stopped but their rows remain resumable 📄. Render as `stopped`
   (neutral, not an error); attach **MUST** revive.
 - R-136 A job reaped after ~1 h idle 📄 has no `pid` in `--json`. This is **normal** and **MUST NOT**
@@ -357,9 +459,20 @@ The requirement the whole idea rests on, stated exhaustively.
 - R-140 **Rename / move** — the id follows the file; the job is unaffected. A moved file is detected by
   comparing the job row's own `cwd` ✅ against the newly resolved cwd — no stored copy is needed. On a
   mismatch, warn (the CLI cannot re-home a job) and offer Keep working where it started or Recreate here.
-- R-141 The extension **MUST NOT** try to rename a job to match the file: no CLI surface exists
-  (`/rename` is in-session only). When attached, `Sessions: Rename` **MAY** send `/rename <new>`. The
-  limitation is documented. 🔬 S-8.
+- R-141 The extension **MUST NOT** try to rename a job to match the file. **No CLI surface exists** ✅
+  (S-8): absent from `--help`, no `--name` on `claude agents`, and 12 candidate spellings all fell
+  through to generic help — a probe validated as decisive, since the *hidden* commands (`stop`, `rm`,
+  `respawn`, `attach`, `logs`) each do print their own usage. The **filename is authoritative**; the
+  CLI's label is set once at dispatch and then frozen, and that staleness is documented, not worked
+  around. When attached, `Sessions: Rename` **MAY** send `/rename <new>` (in-session only, and it retitles
+  the *current* session).
+  *Not a viable substitute (S-8):* there are **two independent name stores** — the transcript's
+  `custom-title`/`agent-name` records, which drive the `/resume` picker, and `state.json`'s
+  `name`/`nameSource`, which drives `claude agents --json`. Dispatch-time `--name` writes both. The
+  Agent-SDK export `renameSession` (found in the binary alongside `listSessions`, `forkSession`,
+  `deleteSession`, `tagSession`) takes an arbitrary session UUID without attaching, but appends only a
+  `custom-title` record — i.e. it would **not** move the label the extension actually displays. Recorded
+  as a candidate for a future milestone, **unverified, and not to be built on**.
 - R-142 **Delete** — deleting the file **MUST NOT** silently stop the job. Per
   `stopOnDelete: ask|stop|keep` (default `ask`): Keep running (default) / Stop / Stop and delete
   (`claude rm`). Deleting an *unbound* file is silent.
@@ -371,18 +484,38 @@ The requirement the whole idea rests on, stated exhaustively.
 | Command | CLI | Notes |
 | --- | --- | --- |
 | Attach | `claude attach <id>` | R-120 |
-| Peek logs | `claude logs <id>` | Read-only tail in a scratch editor; no attachment needed. Exited `--exec` rows answer *"job not found"* ✅ — surfaced as an explanation, not an error |
+| Peek logs | `claude logs <id>` | Read-only, verified non-disruptive to an attached client ✅ (S-1). No flags: it returns the whole PTY buffer as raw ANSI (~295 KB seen, growing ≈24 KB/min even while idle), so the extension tails and strips it itself. Costs ~770 ms per invocation — an explicit user action only, **never** the polling path (R-311). A job whose logs have aged out answers *"job not found"* ⚠️ **time-dependent, window UNDETERMINED** (2–11 min, S-7) — surfaced as an explanation, not an error, and **MUST NOT** be read as "the job is gone" when the row still exists |
 | Stop | `claude stop <id>` | R-133; conversation kept 📄 |
-| Restart | `claude respawn <id>` | Pick up a new CLI build, or revive a stalled job |
+| Restart | `claude respawn <id>` | ✅ **Identity-preserving** (S-5): returns the **same short id**, keeps `sessionId`, `createdAt`, `name`, `intent` and every recorded flag, and *continues the same transcript*. So Restart is a plain `respawn` — **never** `rm` + re-dispatch, which would break the binding (S-4). No file write is needed |
 | Delete session | `claude rm <id>` | Destructive: removes the job **and its worktree** 📄. Modal confirm naming file and job; offers to delete the file too |
 | Recover | — | R-150 |
 
 - R-150 **Recovery** (bound, job absent from `claude agents --json --all`) offers: **Recreate** (fresh
   job, same file, inert notes preserved, first line rewritten) · **Rebind** (quick-pick of existing jobs
-  in this cwd) · **Resume conversation** — `claude --bg --resume <conversation> --fork-session`, which
-  the CLI's own warning text points at ✅, giving the file a new job while its history continues. Since
-  the conversation UUID is not stored (R-202), it is recovered first by globbing the folder's transcripts
-  for the id prefix, and failing that by offering the folder's transcripts as a quick-pick. 🔬 S-4.
+  in this cwd) · **Resume conversation** — `claude --bg --resume <conversation> "<prompt>"` ✅ (S-4),
+  giving the file a new job while its history continues. The conversation UUID is not stored (R-202) and
+  here it cannot be read from the row either — a dangling file is *defined* by its row being gone, which
+  is the one case where `sessionId` is unavailable. So it is recovered by globbing the folder's
+  transcripts for the stored short id as a filename prefix (R-203), and failing that by offering the
+  folder's transcripts as a quick-pick. This is the **only** sanctioned use of the globbing fallback.
+  Verified mechanics, all of which constrain the implementation (S-4):
+  - Transcripts **outlive jobs** ✅ — `claude rm` deleted `jobs/<id>/` and dropped the row, but the
+    `.jsonl` survived (and even grew, via `stop`'s shutdown record). Recovery is therefore real.
+  - Prior context genuinely carries: copied turns, `messageCount` 11–12 rather than 1, and
+    `cache_read_input_tokens: 29877`.
+  - **`--fork-session` MUST NOT be passed.** Under `--bg` it is a **no-op** — behaviour was identical
+    with and without it. Resume is already non-destructive: it writes a **new** transcript that copies
+    prior records under a new `sessionId` (original message uuids and timestamps preserved) and never
+    appends to the original, so it is safely repeatable.
+  - **Identity always changes**: a new short id *and* a new session UUID. The extension **MUST re-bind**
+    the file's first line to the new id (R-220) as part of the recovery action — resume is not a
+    "restore", and this is the one recovery path that rewrites the file.
+  - The prompt **MUST** be passed **inline at dispatch**. There is **no non-interactive way to prompt an
+    idle job** ✅ — no `send`/`prompt`/`msg` surface exists; a promptless `--bg --resume` parks at
+    *"idle — send a prompt to start"*, reachable only by attaching. This corroborates R-630.
+  - A resumed job's `respawnFlags` records **neither** `--resume` nor the prompt, so respawning one
+    silently starts it unresumed. Restart **MUST** be offered on resumed jobs with that caveat, or the
+    row must prefer Recreate.
 - R-151 Recovery **MUST NOT** run automatically; a dangling binding renders as `?` and waits.
 - R-152 An empty (never-prompted) session has **no transcript file yet** ✅ — every transcript
   consumer must treat absence as normal.
@@ -391,10 +524,35 @@ The requirement the whole idea rests on, stated exhaustively.
 
 - R-160 One attachment per job per window (R-130's reveal path). Cross-window, the extension keeps an
   **attach lock** at `<globalStorage>/attach-locks/<job>.json` holding
-  `{ pid, windowId, file, heartbeat }`, refreshed every 5 s, stale after 20 s.
-- R-161 Opening a file already attached elsewhere offers **Peek logs** (safe) · **Attach anyway**
-  (behaviour of two simultaneous clients is unverified — 🔬 S-1, so this carries a warning and is not
-  the default) · **Cancel**.
+  `{ pid, windowId, file, heartbeat }`, refreshed every 5 s, stale after 20 s. This registry is
+  **advisory only** (R-164): it is the extension's own bookkeeping, never a source of truth, and a stale
+  entry may cause at most a spurious prompt.
+- R-161 Opening a file already attached elsewhere **MUST NOT** attach silently. It offers:
+  1. **Peek logs (read-only)** — the **default**. Runs `claude logs <id>`, verified non-disruptive: an
+     attached client survived both `claude logs` and `claude agents --json` untouched, empty stderr ✅.
+  2. **Take over here** — runs `claude attach <id>`. Safe for the *agent*, not for the *other window*.
+  3. **Cancel.**
+
+  Option 2 **MUST** be labelled as a takeover (*"Take over here — the other window will be detached"*),
+  never *"Attach anyway"*, and the UI **MUST NOT** imply two windows can view one session at once.
+  Choosing it **MUST NOT** be presented as risky: no data is lost, the agent is unaffected, and the
+  evicted window can re-attach at will — takeover is symmetric and unbounded.
+  *Verified (S-1):* `claude attach` enforces single-client attach by **eviction**, not refusal. A second
+  attach succeeds fully and renders the live session; the first client exits **cleanly (code 0)** within
+  ~1–2 s printing `Session opened in another window` on stderr. Observed 4/4, including a third client
+  evicting the second.
+- R-164 Attach state is **not discoverable from the CLI** ✅ (S-1): an attach client does not appear in
+  `claude agents --json`, no lock file is written under `~/.claude/jobs/<id>/`, `state.json` is not
+  rewritten on attach or detach (`updatedAt` frozen, `firstTerminalAt` still `null`), and `daemon.log`
+  records no attach/detach events. R-160's registry is therefore the *only* cross-window mechanism
+  available, which is precisely why it **MUST** be treated as advisory (a Tier 2 nicety, not a
+  correctness dependency).
+- R-165 The extension **MUST** detect involuntary detachment rather than reporting a crash. When its
+  attach child exits with code 0 **and** stderr contains `Session opened in another window`, or its
+  stdout carries the APC sequence `ESC _ cc-detach-msg;E<reason> ESC \` (observed reason prefix
+  `KICKED:`) ✅, it **MUST** surface an informational *"This session was opened in another window"*
+  state offering re-attach — never an error, and never *"the agent stopped"*, because the agent is
+  still running.
 - R-162 Status polling **MUST** be coordinated: at most one poll in flight per window, result shared
   by all consumers (§10).
 - R-163 Two files **MUST NOT** bind to the same job. On detection, the newer file is marked
@@ -402,16 +560,17 @@ The requirement the whole idea rests on, stated exhaustively.
 
 ### 5.9 Status model and the dot
 
-Derived from `claude agents --json`. `state` is authoritative; `status`, `pid` and `waitingFor` refine
-it and may be absent — verified: a running `--exec` job reports `state: working` with no `status` and
-no `pid` ✅.
+Derived from `claude agents --json --all`. `state` is authoritative and always present; `status` and
+`pid` refine it, are **optional**, and appear together — verified: an `--exec` job reports `state:
+working` with neither, and an agent job is missing both for its first ~2 s ✅ (S-10). `waitingFor`
+**MUST** be treated as absent (see R-305).
 
 | Derived state | Condition | Badge | Colour | Tree icon | Meaning shown |
 | --- | --- | --- | --- | --- | --- |
 | **Working** | `state=working` | `●` | `charts.blue` | `sync~spin` | Ongoing work — *the origin idea's dot* |
-| **Needs input** | `state=blocked` ∧ `status=waiting` | `!` | `charts.yellow` | `warning` | `waitingFor`: permission prompt / input needed / sandbox request / … |
-| **Idle at prompt** | `state=blocked` ∧ `status=idle` | `○` | `descriptionForeground` | `circle-outline` | Your turn; nothing urgent |
-| **Awaiting first prompt** | as above ∧ no transcript yet | `○` | `descriptionForeground` | `circle-outline` | Fresh session, never prompted |
+| **Needs input** | `state=blocked` ∧ `pid` ∧ **positive evidence** (R-305) | `!` | `charts.yellow` | `warning` | What it is waiting for, when known |
+| **Idle at prompt** | `state=blocked` ∧ no such evidence — **with or without `pid`**; without one it is an `--exec` shell job left at a prompt (orphan rows only in v1) | `○` | `descriptionForeground` | `circle-outline` | Your turn; nothing urgent. Never an alarm |
+| **Awaiting first prompt** | as above ∧ never prompted by us (R-302) | `○` | `descriptionForeground` | `circle-outline` | Fresh session, never prompted |
 | **Done** | `state=done` | `✓` | `charts.green` | `pass` | Finished |
 | **Failed** | `state=failed` | `✕` | `errorForeground` | `error` | Ended with an error |
 | **Stopped** | `state=stopped` | `–` | `disabledForeground` | `debug-stop` | Stopped, or ended by reboot; attach revives |
@@ -423,13 +582,47 @@ no `pid` ✅.
 - R-301 `propagate: true` **MUST** be set so a collapsed folder shows its most urgent descendant
   state, priority **Needs input > Failed > Working > Done > Idle**.
 - R-302 A brand-new session **MUST NOT** render as "needs input". Although the CLI groups it under
-  `s:blocked`, an alarm badge on every freshly created session is noise — hence the distinct
+  `state: blocked`, an alarm badge on every freshly created session is noise — hence the distinct
   *Awaiting first prompt* state.
+  *Detection rule corrected (S-10):* `blocked` is **overloaded across three unrelated situations** —
+  an agent awaiting its first prompt, an `--exec` job whose shell exited leaving a prompt on screen, and
+  any job whose `state.json` `tempo` is `blocked` — and **`--json` exposes no field that separates them**
+  (`waitingFor` does not exist). The best in-band approximation is
+  `state === 'blocked' && status === 'idle' && pid != null`, which distinguishes a real agent session
+  awaiting input from an exited shell job but **cannot** identify the *first* prompt specifically. The
+  extension therefore derives *Awaiting first prompt* from **its own knowledge** — this file has been
+  bound but the extension has never dispatched a prompt for it, and R-152's transcript absence
+  corroborates. It **MUST NOT** depend on `state.json`'s human-readable `needs`/`detail` strings to
+  *reach* this state (they are Tier 2 and may be missing, stale or reworded). R-305 uses `needs` in the
+  opposite direction only — as evidence that may **promote** a neutral state to a warning — which is safe
+  because losing it degrades to the neutral rendering rather than to a wrong one.
 - R-303 Process liveness (`pid` present/absent) is orthogonal to state and **MUST** render as a
-  dimmed variant plus tooltip text, never as its own alarming state (R-136).
-- R-304 Derivation **MUST** be a pure function `(json row, transcript exists?) → derived state`,
-  unit-tested across the full cross-product of `state × status × waitingFor × pid`, including unknown
-  future values → `unknown`, rendered neutrally (R-713).
+  dimmed variant plus tooltip text, never as its own alarming state (R-136). *Caveat (S-10):* `pid` is
+  also absent for the first ~2 s of every agent job and permanently for every `--exec` job, so absence
+  **MUST NOT** be reported as "the process died".
+- R-304 Derivation **MUST** be a pure function `(json row, extension-side facts) → derived state`,
+  unit-tested across the full cross-product of `state × status × pid-presence × waitingFor-presence`,
+  including unknown future values → `unknown`, rendered neutrally (R-713). The `waitingFor`-absent
+  column is the **only** one observed in practice and therefore the one the product's behaviour is
+  judged on; the present column exists for forward compatibility. "Extension-side facts" are
+  *have we ever dispatched a prompt for this file* and *does a transcript exist* — never a re-read of
+  the row.
+- R-305 **The yellow `!` requires positive evidence and MUST NOT be inferred from `blocked` alone.**
+  `state: blocked` is overloaded across at least three unrelated situations (R-302) and background rows
+  carry **no** `waitingFor` and never `status: waiting` — 26 snapshots + 15 polls + two full listings,
+  0 occurrences ✅ (S-10). That vocabulary is real but was only ever observed on **interactive** rows
+  (`status: "waiting"`, `waitingFor: "permission prompt"`), which are a different shape entirely
+  (`pid`+`sessionId`, no `id`, no `state`). Whether a *background* agent blocked on a permission prompt
+  emits it is **⚠️ UNDETERMINED** — no spike drove a background job into that state. Therefore:
+  - The default rendering for `state: blocked` with a live `pid` is the **neutral** *Idle at prompt*.
+    Crying wolf on every idle session is worse than a missed badge.
+  - Yellow fires only on positive evidence, in priority order: `status === 'waiting'` or a non-empty
+    `waitingFor` on the row (Tier 1, forward-compatible, currently never seen); otherwise
+    `~/.claude/jobs/<id>/state.json`'s `needs` string (Tier 2, advisory, tooltip-grade — and never
+    when it reads `send a prompt to start`, which is R-302's case).
+  - The extension **MUST** log once, at debug level, the first time a background row ever carries
+    `status: waiting` or `waitingFor`, so the undetermined case can be closed from real usage rather
+    than re-spiked.
 
 ### 5.10 Cockpit (v1)
 
@@ -438,8 +631,15 @@ no `pid` ✅.
 - R-310 Rows group by derived state, ordered **Needs input · Working · Idle · Done · Failed ·
   Stopped · Unbound files**.
 - R-311 A row shows name, relative age, workspace-relative cwd, and a one-line detail when available.
-  Detail comes from the optional internal fast path or a `claude logs` tail, is best-effort, and its
-  absence is never an error (`--json` carries no summary field ✅).
+  Detail is best-effort and its absence is never an error (`--json` carries no summary field ✅).
+  *Source decided (S-7):* **not `claude logs`.** Measured at **768–812 ms per row** against 436 ms for a
+  single `agents --json` covering *every* row, with a 693 ms process-startup floor — so 20 rows costs
+  ~15.6 s serially, and parallelising it just means 20 concurrent Node spawns. It has no `tail`/`lines`
+  flags and returns raw PTY bytes (up to ~295 KB of ANSI TUI repaint, growing ≈24 KB/min with session age
+  even while idle). Detail therefore comes from **`~/.claude/jobs/<id>/state.json`'s pre-rendered
+  `detail`** — a Tier 2, best-effort read, cheap because the poll already knows the id — falling back to
+  the derived state when the file is missing or unparseable. `claude logs` remains the source for the
+  explicit, user-invoked **Peek logs** command only.
 - R-312 The tree **MUST** also list **orphan jobs** — background sessions whose cwd is inside this
   workspace but which no session file is bound to — with **Import to file…**, writing a `.session`
   bound to that job. This makes terminal-created sessions first-class.
@@ -475,7 +675,7 @@ Every failure has a code, a message, a primary action, and defined degraded beha
 | `CLI_TOO_OLD` | Capability probe fails | Same, naming the missing capability |
 | `AGENT_VIEW_DISABLED` | `disableAgentView` / `CLAUDE_CODE_DISABLE_AGENT_VIEW` / managed policy 📄 | Explain that background sessions are unavailable; offer a plain interactive terminal, documented as **not** detach-safe |
 | `SUPERVISOR_UNREACHABLE` | `claude daemon status` exits 1 **and** a job was expected | Show status; offer Retry (any dispatch restarts it) and Open daemon.log |
-| `DISPATCH_FAILED` | Non-zero exit from `--bg` | Verbatim output + Retry; no binding written (R-114) |
+| `DISPATCH_FAILED` | **Not** a non-zero exit — `claude --bg` **always exits 0** ✅ (S-5), even for a bad `--model`, because the failure happens inside the detached child ("exit 1 before init"). Detected instead by the resolved row reaching `state: failed`, or by no row appearing at all | Verbatim output + Retry; no binding written (R-114) |
 | `RESOLVE_TIMEOUT` | No matching row within 60 s | As above, plus "run `claude agents` to inspect" |
 | `JOB_MISSING` | Binding dangles | R-150 recovery, user-initiated only |
 | `ATTACH_FAILED` | `No job matching …` | Reconcile immediately, then offer recovery |
@@ -489,6 +689,14 @@ Every failure has a code, a message, a primary action, and defined degraded beha
   env) — the single most valuable support artefact.
 - R-502 The extension **MUST NOT** report success it has not verified: a failed attach, an unwritten
   binding, or a stale status all render as such.
+- R-503 **The stale-supervisor-environment failure MUST be named, not left to guesswork.** A background
+  worker inherits the supervisor daemon's environment as frozen at daemon start, not the dispatching
+  process's ✅ (S-6). So a user who fixes auth (or any env var) and then sees new *terminal* sessions work
+  while *background* ones keep failing is looking at a live supervisor holding the old environment. When a
+  dispatch fails or a job lands in `failed` while an attached session in the same cwd works, the error
+  **MUST** say so and offer the remedy: let the supervisor go idle so it self-exits (R-511), or restart
+  it, then re-dispatch. The output channel (R-501) records the env the extension passed and the fact that
+  it may not be the one in force.
 - R-511 `claude daemon status` → `not running` with no expected jobs is **normal** ✅ (the supervisor
   self-exits when idle) and **MUST NOT** produce a warning.
 
@@ -558,7 +766,7 @@ All under `sessionFiles.*`, each with a `markdownDescription`, explicit default 
 - R-410 Any setting change **MUST** take effect without a reload (re-read on change; recreate watchers
   and schedulers as needed).
 - R-411 Poll intervals **MUST** be clamped to a ≥ 2000 ms floor regardless of user input, because each
-  poll costs ~470 ms of CLI process time (§10.1).
+  poll costs ~430 ms of CLI process time, ~693 ms of which is fixed process startup (§10.1).
 
 ---
 
@@ -580,8 +788,29 @@ had to cover for the earlier field-bearing format is simply gone (§4.2); what r
 
 ### 8.2 Command construction
 
-- R-610 Every CLI invocation **MUST** use an argv array with `shell: false`. No user or file string is
-  ever interpolated into a command line.
+- R-610 **No shell interpreter anywhere in the chain.** Every CLI invocation **MUST** use an argv array
+  with `shell: false` **and** the spawned executable **MUST** be a native binary, never a shell or
+  script host. Specifically forbidden: `shell: true`, `cmd.exe /c …`, `powershell`/`pwsh -File …`,
+  `sh -c …`, and any `.cmd`/`.bat`/`.ps1` target (see R-701).
+  *Why the stronger form (S-9, verified):* `spawn('cmd.exe', ['/c', shim, …argv], {shell:false})`
+  satisfies the old wording's letter and is still **injection-vulnerable**. Node only quotes argv
+  elements containing whitespace, so a standalone `&&` element passes through unquoted and `cmd.exe`
+  parses it as an operator — a filesystem canary proved real code execution, and a `|` element hijacked
+  stdout so the CLI's own output never appeared. The same payload against the native `.exe` was inert.
+  Node 26 additionally emits `DEP0190` deprecating args with `shell: true`.
+- R-610a A regression test **MUST** assert that an argv element of exactly `&&` (and one of exactly `|`)
+  produces no side effect and no lost stdout. This is the cheapest guard against a future refactor
+  reintroducing a shell hop.
+- R-610b **`--exec` is a shell-string sink and is exempt from nothing.** It takes a *command string*, not
+  an argv array, and the CLI runs it through a platform shell — verified as Git Bash on Windows, which
+  consumed the backslashes of a Windows path before execution ✅ (S-6). Written without `=`, the CLI
+  computes the command as `argv.slice(i + 1).join(' ')`, so **argv boundaries are destroyed inside the
+  CLI**, after the extension's array has left its hands; no quoting discipline the extension applies can
+  survive that. `--exec` therefore **MUST NOT** be constructed from any user-controlled,
+  workspace-derived, or file-derived text — only from a fixed, literal, developer-authored string with no
+  interpolation, which in v1 means test fixtures and nothing shipped. A dynamic command **MUST** be
+  spawned by the extension itself under R-610/R-701. (`--name` must also precede `--exec`, since
+  everything after it is swallowed.)
 - R-611 The executable **MUST** be an absolute path from §9.2 resolution; relying on `PATH` at spawn
   time is forbidden (PATH is influenceable via workspace settings).
 - R-612 `sessionFiles.executablePath` is `scope: "machine"`, so a workspace cannot point the extension
@@ -641,13 +870,29 @@ had to cover for the earlier field-bearing format is simply gone (§4.2); what r
 - R-700 Resolution order: `sessionFiles.executablePath` → `PATH` lookup (extension-host env merged with
   `terminal.integrated.env.<platform>`) → known locations (`~/.local/bin`, `~/.claude/local`, npm
   global prefix, Homebrew prefix). First hit passing the capability probe wins; cached by mtime+size.
-- R-701 If the resolved path is a `.cmd`/`.bat`/`.ps1` shim (npm on Windows), it **MUST** be launched
-  correctly (via `cmd.exe /c` with an argv array) rather than exec'd directly — for both terminals and
-  background invocations.
+- R-701 If the resolved path is a `.cmd`/`.bat`/`.ps1`/extensionless shim (npm on Windows), the
+  extension **MUST resolve through it to the native executable** and spawn that — never launch the shim
+  itself, and never wrap it in `cmd.exe /c` (R-610). Resolution walks the shim → the package's own
+  `bin.claude` entry → the native `.exe`; verified against all four shim shapes ✅ (S-9). The resolved
+  target **MUST** be a native executable, and that path is what is used for both terminals
+  (`shellPath`) and background invocations, so the two can never disagree.
+  *Premise correction (S-9):* R-701 previously assumed a JavaScript entry point could be resolved to and
+  run under `node`. **There is none.** At 2.1.234 `@anthropic-ai/claude-code` is a wrapper whose
+  `bin.claude` *is* a 324 MB native `claude.exe` (real binary in the optional dep
+  `@anthropic-ai/claude-code-win32-x64`); all three shims exec it. Its SHA-256 is **identical** to the
+  native install's, so install shape implies no version skew. Measured on node 26.5.0: `.cmd` +
+  `shell:false` → `EINVAL`, `.ps1` → `EFTYPE`, extensionless → `ENOENT` — the shim genuinely cannot be
+  spawned directly, which is why resolution (not a shell hop) is the answer.
 - R-702 CLI invocations **MUST** use the same environment as the terminals we create, so dispatch and
   attach never disagree about auth. Users whose auth lives in `~/.claude/settings.json`
   (`apiKeyHelper`, `env`) are unaffected; those who set it in a shell profile are documented as
   needing `terminal.integrated.env.*`.
+  *Scope limit (S-6, verified):* this makes the two **client** invocations agree, and nothing more —
+  **the environment does not reach the background session itself.** A `--bg` worker inherits the
+  supervisor daemon's environment, frozen when the daemon first started, not the dispatching process's.
+  So env vars **MUST NOT** be used to configure a session (R-722), and a user who fixes their auth by
+  changing `terminal.integrated.env.*` may still need to restart the supervisor for background work —
+  which the extension **MUST** say rather than leaving them to guess (R-503).
 - R-703 `CLAUDE_CONFIG_DIR` **MUST** be honoured everywhere: it relocates the whole state tree
   (`jobs/`, `sessions/`, `projects/`, daemon) and makes the supervisor a separate instance 📄. All
   path derivation goes through one resolver; no hard-coded `~/.claude`.
@@ -674,14 +919,28 @@ dependency posture is explicit and enforced in [docs/cli-contract.md](docs/cli-c
 ### 9.4 Coexistence with the official extension
 
 `anthropic.claude-code` is commonly installed (it is on this machine ✅) and writes
-`~/.claude/ide/<pid>.lock` to provide the IDE bridge (`--ide`).
+`~/.claude/ide/<port>.lock` to provide the IDE bridge (`--ide`) — the filename is the **WebSocket port**,
+not a pid ✅ (S-6); the `pid` inside is the shared extension-host process, one across all windows.
 
 - R-720 No command id, view id, keybinding, activation event or `customEditors` pattern may collide.
   Both installed together **MUST** work.
 - R-721 The extension **MUST NOT** write or delete IDE lock files, or otherwise impersonate an IDE
   bridge.
-- R-722 Whether a background session can use the IDE bridge (selection context, in-editor diffs) is
-  **unverified** (🔬 S-6). Until resolved, the README claims nothing about it.
+- R-722 **The extension MUST NOT assume a background session has the IDE bridge**, and the README
+  **MUST NOT** promise it. Any feature needing selection context or in-editor diffs is gated to
+  foreground terminal sessions. Three facts are established (S-6):
+  - ❌ An `--exec` job can never have it — the CLI discards every flag but `--name`, saying
+    `warning: --exec ignores --ide`.
+  - ❌ Environment variables the extension sets when invoking `claude --bg` do **not** reach the session:
+    background workers inherit the **supervisor daemon's frozen environment**, so
+    `CLAUDE_CODE_AUTO_CONNECT_IDE` / `CLAUDE_CODE_SSE_PORT` cannot force attachment at dispatch time.
+    (This is a broader fact than the bridge and constrains R-400's defaults too: **no `env` passed at
+    dispatch is observable inside a background session.**)
+  - ✅ `--ide` *is* accepted by `claude --bg` without warning, so the flag is not the obstacle.
+  - ⚠️ **UNDETERMINED:** whether a prompted background session, once attached, actually gets a working
+    bridge. The auto-connect path is an interactive-TUI effect that a detached worker may never mount.
+    Closing it needs a manual, human-in-the-loop run (see the implementation plan); no shipped behaviour
+    may depend on the answer in the meantime.
 - R-723 Branding: this is unofficial. The display name avoids leading with a trademark ("Session
   Files", described as *"sessions as files for Claude Code"*), the id avoids `claude-code`, no
   Anthropic logo is used, and the README carries a "not affiliated with Anthropic" line.
@@ -692,9 +951,26 @@ dependency posture is explicit and enforced in [docs/cli-contract.md](docs/cli-c
 
 ### 10.1 Measured cost
 
-`claude agents --json` costs **454–493 ms** per invocation here (4 warm runs) ✅, and CLI processes are
-large (300–770 MB RSS observed for interactive sessions). Status polling is therefore a **budgeted
-resource, not a free loop** — this single measurement drives §10.2.
+| Invocation | Median | Range | n |
+| --- | --- | --- | --- |
+| `claude agents --json` | **436 ms** | 422–483 | 6 |
+| `claude agents --json --all` | **430 ms** | 408–447 | 6 |
+| `claude logs <id>` (any live state) | **768–812 ms** | 693–924 | 24 |
+| `claude logs <unknown id>` | 492 ms | 447–605 | 6 |
+
+Measured warm on this machine ✅ (S-7; an earlier 4-run sample read 454–493 ms for the baseline). Three
+things follow, and they drive §10.2 entirely:
+
+- **`--all` is free** — 430 ms against 436 ms — so R-803's mandate to always pass it costs nothing and
+  buys a deterministic row set (S-10).
+- **~693 ms of every `claude` invocation is process startup**, not I/O. Per-row commands cannot be made
+  cheap by parallelising them; concurrency just converts serial seconds into simultaneous Node processes.
+  One call that returns every row is the only affordable shape.
+- **Failure is not cheaper than success** (a stopped job's `logs` still costs 798 ms), so no per-row call
+  can serve as a quick liveness probe.
+
+CLI processes are also large (300–770 MB RSS observed for interactive sessions). Status polling is
+therefore a **budgeted resource, not a free loop**.
 
 ### 10.2 Polling design
 
@@ -719,7 +995,7 @@ resource, not a free loop** — this single measurement drives §10.2.
 | Activation (no session files present) | < 50 ms; nothing spawned until a session file is seen or a view opens |
 | Open → attached prompt (warm supervisor) | ≤ 1.5 s median, ≤ 4 s cold |
 | Dot latency after a real state change | ≤ 1 s with the fast path; ≤ `activeIntervalMs` without |
-| CLI process time attributable to polling | < 5 % of one core at steady state (≈ 470 ms / 15 s) |
+| CLI process time attributable to polling | < 5 % of one core at steady state (≈ 430 ms / 15 s) |
 | Extension host memory, 50 session files | < 30 MB |
 | Scale target | 200 session files, 20 live jobs, no visible UI lag |
 
@@ -767,7 +1043,7 @@ below is estimated until these land; two of them can change the UX.
 **M1 — Core (v0.1, internal).** Custom editor → terminal attach · create-on-open · binding write-back
 · cwd resolution · close-safe detach · Explorer decorations · stop/restart/delete · new-session-in-folder
 · executable resolution + capability probe · output channel · error taxonomy.
-*Exit criteria:* the origin idea works end to end on Windows, macOS and Linux; R-100…R-163, R-300…R-304.
+*Exit criteria:* the origin idea works end to end on Windows, macOS and Linux; R-100…R-165, R-300…R-305.
 
 **M2 — Cockpit (v1.0, Marketplace).** Sessions tree with grouping and orphan import · status bar ·
 notifications · recovery flows · settings surface · trust model · full test suite + CI matrix · docs +
@@ -781,7 +1057,8 @@ diagnostic from open question 1.
 
 **M4 — Power features (v1.2+).** Worktree-backed sessions (`--worktree`) · fork-to-new-file
 (`--fork-session`) · PR badges on rows · per-session cost from transcript `usage` · pinning · `--exec`
-shell jobs as `.job` files · remote dev (Remote-SSH / WSL / dev containers).
+shell jobs as `.job` files (subject to R-610b — the command string cannot come from the file, so this is
+a fixed-command feature or it is not shipped) · remote dev (Remote-SSH / WSL / dev containers).
 
 Explicitly deferred, with reasons: cloud sessions (different identity model), remote control (different
 lifecycle), a webview terminal (divergence risk), teams/sharing (the supervisor is per-user).
@@ -807,7 +1084,8 @@ Product-level; engineering spikes live in the implementation plan.
 | --- | --- |
 | ✅ | Verified by direct observation on CLI `2.1.234` / VS Code `1.133.0` / Windows 11. Evidence in [docs/cli-contract.md](docs/cli-contract.md) |
 | 📄 | Documented at `code.claude.com/docs`, not directly observed here |
-| 🔬 | Unverified assumption; a spike exists (S-#) and no shipped behaviour may silently depend on it |
+| 🔬 | Unverified assumption; a spike exists (S-#) and no shipped behaviour may silently depend on it. **No occurrences remain** — all ten M0 spikes (S-1…S-10) have run, so every requirement is now ✅, 📄 or ⚠️. Retained because the mark is the right one for anything added later |
+| ⚠️ | **Investigated and left undetermined** — a spike ran and could not settle it. Stronger than 🔬: the requirement is written so the answer does not matter, and the spec says which way it degrades. Full list in [implementation-plan.md](docs/implementation-plan.md#left-open-by-observation-not-omission) |
 
 ## Appendix B — requirement index
 
@@ -818,9 +1096,9 @@ Product-level; engineering spikes live in the implementation plan.
 | R-130…R-136 | Closing, detaching, reload, reboot |
 | R-140…R-143 | File rename / move / delete |
 | R-150…R-152 | Lifecycle commands and recovery |
-| R-160…R-163 | Concurrency and locking |
+| R-160…R-165 | Concurrency, attach takeover and locking |
 | R-200…R-231 | File format, write-back, git exclusion (R-204, R-205, R-206, R-232 retired — no fields) |
-| R-300…R-304 | Status derivation and decorations |
+| R-300…R-305 | Status derivation and decorations |
 | R-310…R-333 | Cockpit: tree, status bar, notifications |
 | R-400…R-411 | Commands and settings |
 | R-500…R-511 | Errors and degraded modes |

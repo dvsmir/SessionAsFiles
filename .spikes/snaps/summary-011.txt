@@ -1,0 +1,11 @@
+# snap 011  wallclock_ms=1787063762250  agents_call_duration_ms=448
+ID=f8abdea2 KEYS=[id,cwd,kind,startedAt,sessionId,name,state]
+   VALS: id=f8abdea2 | cwd=C:\Users\Dmitriy.Smirnov\Projects\SessionAsFiles | kind=background | startedAt=1787063631297 | sessionId=f8abdea2-4a2c-4cbf-a5d0-a538d898089c | name=cmd /c echo hello-from-exec --name spike-a-probe | state=blocked
+ID=2b5e632c KEYS=[id,cwd,kind,startedAt,sessionId,name,state]
+   VALS: id=2b5e632c | cwd=C:\Users\Dmitriy.Smirnov\Projects\SessionAsFiles | kind=background | startedAt=1787063655221 | sessionId=2b5e632c-e254-4050-89be-5a91ded95bf7 | name=spike-a-sleep | state=done
+ID=53de30cd KEYS=[id,cwd,kind,startedAt,sessionId,name,state]
+   VALS: id=53de30cd | cwd=C:\Users\Dmitriy.Smirnov\Projects\SessionAsFiles | kind=background | startedAt=1787063667581 | sessionId=53de30cd-f974-44b6-b602-ca67f4f27c02 | name=spike-a-quick | state=blocked
+ID=4d57771d KEYS=[id,cwd,kind,startedAt,sessionId,name,state]
+   VALS: id=4d57771d | cwd=C:\Users\Dmitriy.Smirnov\Projects\SessionAsFiles | kind=background | startedAt=1787063668609 | sessionId=4d57771d-40fa-4011-bc49-adc945ade166 | name=spike-a-tostop | state=working
+ID=edc9aa61 KEYS=[pid,id,cwd,kind,startedAt,sessionId,name,status,state]
+   VALS: pid=113668 | id=edc9aa61 | cwd=C:\Users\Dmitriy.Smirnov\Projects\SessionAsFiles | kind=background | startedAt=1787063678997 | sessionId=edc9aa61-403b-48b2-b122-eb4294f9a12e | name=spike-a-noprompt | status=idle | state=blocked
