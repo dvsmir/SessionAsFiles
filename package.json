@@ -312,11 +312,19 @@
           "scope": "resource",
           "markdownDescription": "%config.decorations.enabled%"
         },
-        "sessionFiles.decorations.showIdle": {
-          "type": "boolean",
-          "default": true,
+        "sessionFiles.decorations.level": {
+          "type": "string",
+          "enum": [
+            "attention",
+            "all"
+          ],
+          "enumDescriptions": [
+            "%config.decorations.level.attention%",
+            "%config.decorations.level.all%"
+          ],
+          "default": "attention",
           "scope": "resource",
-          "markdownDescription": "%config.decorations.showIdle%"
+          "markdownDescription": "%config.decorations.level%"
         },
         "sessionFiles.decorations.propagateToFolders": {
           "type": "boolean",
@@ -397,7 +405,9 @@
     "lint": "eslint src",
     "test:unit": "npm run compile && node --test \"out/test/unit/**/*.test.js\"",
     "test:integration": "npm run compile && npm run bundle && node out/test/runIntegration.js",
-    "test": "npm run lint && npm run test:unit"
+    "test": "npm run lint && npm run test:unit",
+    "package": "vsce package --no-dependencies --allow-missing-repository --out dist/session-files.vsix",
+    "install:local": "code --install-extension dist/session-files.vsix --force"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
@@ -406,6 +416,7 @@
     "@typescript-eslint/eslint-plugin": "^8.24.0",
     "@typescript-eslint/parser": "^8.24.0",
     "@vscode/test-electron": "^2.4.1",
+    "@vscode/vsce": "^3.9.2",
     "esbuild": "^0.25.0",
     "eslint": "^9.20.0",
     "mocha": "^11.1.0",

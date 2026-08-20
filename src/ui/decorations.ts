@@ -1,11 +1,15 @@
 /**
- * Explorer badges (R-300…R-303, R-800…R-804). The Explorer is the whole point of the feature: it is
- * where a session file is *seen*, so the badge is the product's status bar.
+ * Explorer badges (R-300…R-303, R-306, R-800…R-804). The Explorer is the whole point of the feature:
+ * it is where a session file is *seen*, so the badge is the product's status bar.
  *
- * Two deliberate choices:
+ * Three deliberate choices:
+ *  - A badge means "this session wants you" — a question, or an ending. Progress is deliberately
+ *    silent (R-306): a badge that changes while an agent works is motion, not information, and the
+ *    Explorer is not a progress bar.
  *  - Folder aggregation is computed here rather than left to `FileDecoration.propagate`, because the
  *    aggregate must be the *highest-priority* state among the sessions inside, not whichever child VS
- *    Code happens to bubble up first (R-301).
+ *    Code happens to bubble up first (R-301). At the default level a folder only ever reports a
+ *    question, so an ancestor never lights up for work in progress.
  *  - When polling fails, the last known badge stays and the tooltip says since when it is stale
  *    (R-502). Blanking the badges would read as "all sessions ended".
  */
@@ -13,13 +17,11 @@
 import * as vscode from 'vscode';
 
 import type { DerivedState } from '../core/derive';
-import { comparePriority, PARKED_TOOLTIP, presentDerived } from '../core/presentation';
+import type { DecorationLevel } from '../core/presentation';
+import { badgesFile, comparePriority, PARKED_TOOLTIP, presentDerived, rollup } from '../core/presentation';
 import { config } from '../config';
 import { samePath } from '../core/rows';
 import type { SessionEntry, SessionRegistry } from '../model/registry';
-
-/** States whose badge is suppressed by `decorations.showIdle: false` — the quiet ones. */
-const QUIET: ReadonlySet<DerivedState> = new Set(['idle', 'awaiting-first', 'unbound']);
 
 export class SessionDecorationProvider implements vscode.FileDecorationProvider, vscode.Disposable {
   private readonly emitter = new vscode.EventEmitter<vscode.Uri[]>();
@@ -40,26 +42,28 @@ export class SessionDecorationProvider implements vscode.FileDecorationProvider,
       return undefined;
     }
     if (uri.fsPath.toLowerCase().endsWith('.session')) {
-      return this.decorateFile(uri, settings.showIdle);
+      return this.decorateFile(uri, settings.level);
     }
     if (!settings.propagateToFolders) {
       return undefined;
     }
-    return this.decorateFolder(uri, settings.showIdle);
+    return this.decorateFolder(uri, settings.level);
   }
 
-  private decorateFile(uri: vscode.Uri, showIdle: boolean): vscode.FileDecoration | undefined {
+  private decorateFile(uri: vscode.Uri, level: DecorationLevel): vscode.FileDecoration | undefined {
     const entry = this.registry.get(uri);
     if (!entry) {
       return undefined;
     }
+    if (!badgesFile(entry.derived.state, level)) {
+      return undefined;
+    }
     const presentation = presentDerived(entry.derived);
-    const badge = presentation.badge && (showIdle || !QUIET.has(entry.derived.state)) ? presentation.badge : undefined;
-    if (!badge) {
+    if (!presentation.badge) {
       return undefined;
     }
     return {
-      badge,
+      badge: presentation.badge,
       color: presentation.color ? new vscode.ThemeColor(presentation.color) : undefined,
       tooltip: this.tooltip(entry),
       // Aggregation is explicit (see decorateFolder), so VS Code must not bubble this itself.
@@ -67,24 +71,25 @@ export class SessionDecorationProvider implements vscode.FileDecorationProvider,
     };
   }
 
-  private decorateFolder(uri: vscode.Uri, showIdle: boolean): vscode.FileDecoration | undefined {
-    const inside = this.registry.inFolder(uri);
-    if (inside.length === 0) {
+  private decorateFolder(uri: vscode.Uri, level: DecorationLevel): vscode.FileDecoration | undefined {
+    const rolled = rollup(this.registry.inFolder(uri), (entry) => entry.derived.state, level);
+    if (!rolled) {
       return undefined;
     }
-    const visible = inside.filter((entry) => showIdle || !QUIET.has(entry.derived.state));
-    if (visible.length === 0) {
-      return undefined;
-    }
-    const worst = visible.reduce((a, b) => (comparePriority(a.derived.state, b.derived.state) <= 0 ? a : b));
-    const presentation = presentDerived(worst.derived);
+    const visible = rolled.visible;
+    const presentation = presentDerived(rolled.winner.derived);
     if (!presentation.badge) {
       return undefined;
     }
     return {
       badge: presentation.badge,
       color: presentation.color ? new vscode.ThemeColor(presentation.color) : undefined,
-      tooltip: vscode.l10n.t('{0} session(s): {1}', visible.length, this.summary(visible)),
+      // At the default level `visible` is the questions only, so counting all of `inside` would
+      // overstate what the badge is about.
+      tooltip:
+        level === 'all'
+          ? vscode.l10n.t('{0} session(s): {1}', visible.length, this.summary(visible))
+          : vscode.l10n.t('{0} session(s) waiting for input', visible.length),
       propagate: false,
     };
   }

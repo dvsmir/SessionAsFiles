@@ -65,7 +65,8 @@ The user sees one tab that becomes a live session. Consequences accepted:
 - The tab is a terminal afterwards, so it is *not* re-openable via `Open With` and does not appear as
   a dirty editor. Reopening the file re-runs step 1–4 and reveals the existing terminal (R-130).
 - Terminal icons are immutable after creation, so state colour on the tab is a snapshot; live state
-  lives in the Explorer badge, tree and status bar (R-122).
+  lives in the tree, the status bar and — when the session wants you — the Explorer badge (R-122,
+  R-306).
 - `Open With → Text Editor` and `Sessions: Edit Session File` always reach the raw file — one line of
   hex, plus whatever inert notes you keep below it (R-100, R-213).
 
@@ -216,7 +217,8 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
                        ┌────────────────┬───────────────────┼──────────────┐
                        ▼                ▼                   ▼              ▼
                   Decorations       Tree rows          Status bar    Notifications
-                   (diffed)         (grouped)          (counts)      (transitions)
+                (diffed, and       (grouped, all      (counts)      (transitions)
+                 attention-only)    states)
 ```
 
 - One unscoped `--all` call per poll, filtered client-side by cwd prefix — cheaper than per-folder
@@ -227,6 +229,13 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
   run serially or concurrently. This is why the row detail comes from a file read rather than
   `claude logs` (R-311), and why nothing in the pipeline may grow a per-row subprocess.
 - Watching `~/.claude` is a *trigger* only (Tier 2). Watch failure → timers alone, logged once.
+- **The Explorer is the quietest consumer** (R-306). The pipeline computes every state for every
+  consumer, but a decoration is only emitted when the session wants the user: a question
+  (`needs-input`) or an ending (`done`, `failed`). `working` produces no badge, and folders roll up
+  questions only — so an ancestor never flickers while an agent works. The decision is two pure
+  predicates plus a rollup in `core/presentation.ts` (`badgesFile`, `badgesFolder`, `rollup`), unit
+  tested without an extension host; `decorations.level: "all"` restores a badge per state. Progress
+  still reaches the tree rows and the status bar, which are read on purpose.
 - `POLL_FAILED` → backoff 2 s → 60 s, status bar `$(warning)`, decorations **frozen** with a "stale
   since HH:MM" tooltip. Never silently wrong (R-502).
 - Notification transitions are computed from consecutive snapshots and persisted in `workspaceState`

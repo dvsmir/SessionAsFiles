@@ -4,7 +4,7 @@ A `.session` file is a durable handle to a Claude Code background job.
 
 Open the file → an editor-area terminal running `claude attach <id>`.
 Close the tab → **the job keeps working**.
-Look at the Explorer → a badge tells you what each session is doing.
+Look at the Explorer → a badge appears when a session wants you: it asked something, or it finished.
 
 The file itself holds one thing: the job id on line 1. The name comes from the file name, the state
 comes from the CLI. Everything after the first line break is yours and is never touched.
@@ -39,11 +39,46 @@ In the development host:
    `claude agents --json`, writes the id into line 1, and attaches. First dispatch takes a couple of
    seconds — the id does not exist until the job does.
 4. Type into the terminal as you would in any Claude session.
-5. **Close the tab.** The badge in the Explorer keeps changing: the job is still working.
+5. **Close the tab.** The Explorer stays quiet — and that is deliberate: the job is still working, and
+   a badge ticking along with it would be motion rather than news. Hover the file to see `working` in
+   the tooltip; the badge appears when the session wants you (`!` it asked something, `✓` it finished).
+   Set `sessionFiles.decorations.level` to `all` if you would rather watch the progress dot.
 6. Click the file again to re-attach.
 
 `npm run watch` rebuilds the bundle on change; use **Developer: Reload Window** in the development
 host to pick it up.
+
+## Installing it for real (a `.vsix`)
+
+F5 gives you a development host. A `.vsix` is the extension itself, installed into your everyday VS
+Code — no dev host, every window, survives restarts.
+
+```powershell
+npm run package        # → dist/session-files.vsix
+npm run install:local  # code --install-extension dist/session-files.vsix --force
+```
+
+Then **Developer: Reload Window**: an installed extension does not hot-swap into a running window. To
+remove it, `code --uninstall-extension session-files.session-files`, or use the Extensions view.
+
+Eight files, ~32 KB: `dist/extension.js` (65 KB minified), `package.json`, `package.nls.json`, the
+README, the CHANGELOG, the LICENSE. No `node_modules` — there are no runtime dependencies. What keeps
+the 400 MB of `.vscode-test/` and the spike transcripts out is `.vscodeignore`, so read the file list
+`vsce` prints (or run `npx vsce ls`) whenever you add a directory to the repo.
+
+Two things worth knowing:
+
+- `npm run package` runs `vscode:prepublish`, which rebuilds the bundle **minified and without a
+  sourcemap** — and leaves it that way. Run `npm run bundle` before going back to F5 debugging.
+- The shipped artifact is tested, not assumed: `npm run compile && npm run bundle -- --production &&
+  node out/test/runIntegration.js` runs the whole integration suite against the exact minified bundle
+  that goes into the `.vsix` — 8 passing, R-130 gate included.
+
+Publishing to the Marketplace is a different matter and is deliberately not set up: it needs a real
+publisher id (`session-files` here is a placeholder, not a registered publisher), a 128×128 PNG icon,
+and a `repository` field — `npm run package` passes `--allow-missing-repository` because this repo has
+no remote yet. `"private": true` does not block packaging; whether it blocks `vsce publish` is
+untested here.
 
 Everything the extension runs is in the output channel: **Session: Show Log**. Every CLI invocation
 is logged with its argv, cwd, exit code and duration. If something looks wrong, start there, then run
@@ -58,7 +93,8 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Close the tab without stopping the job | just close it — this is the whole point |
 | Detach explicitly (graceful, `^Z`) | `Session: Detach` from the terminal tab's context menu |
 | Adopt terminals that survived a window reload | automatic, when `terminal.integrated.enablePersistentSessions` is on |
-| Explorer badges + folder rollup | `!` needs input · `●` working · `✓` done · `✕` failed · `○` idle · `–` stopped |
+| Explorer badges, only when a session wants you | `!` it asked something · `✓` it finished · `✕` it failed. Progress is not badged |
+| Folder rollup | a folder shows `!` when something inside is waiting on you — and nothing while agents work |
 | Stop / restart / delete | `Session: Stop`, `Session: Restart`, `Session: Delete Session` |
 | Rename or move the file | the id goes with it; the job stays where it started, and the tooltip says where |
 | Delete the file from the Explorer | asks what to do with the job — `sessionFiles.stopOnDelete` decides |
@@ -78,6 +114,7 @@ sending a first prompt from the file, worktrees, `--resume`.
 | `sessionFiles.openAction` | `createAndAttach` | `peek` shows the command and waits for you to confirm instead of dispatching. |
 | `sessionFiles.defaults` | all null | `model`, `effort`, `permissionMode`, `agent`, `addDirs` for new sessions. |
 | `sessionFiles.stopOnDelete` | `ask` | What happens to a running session when its file is deleted. `keep` never asks. |
+| `sessionFiles.decorations.level` | `attention` | `attention` badges only questions and endings; `all` badges every state, progress included. |
 | `sessionFiles.poll.activeIntervalMs` | `4000` | One `claude agents --json --all` per tick, never one per session. Clamped to ≥ 2000 ms. |
 | `sessionFiles.logLevel` | `info` | `debug` adds captured stdout/stderr for every invocation. |
 
@@ -94,7 +131,9 @@ npm run lint
 
 The unit tests cover the parts where a mistake is silent: the file format's byte preservation, the
 `agents --json` parser (three hazards, each of which alone stops every dispatch from ever binding),
-the state derivation cross-product, and every argv construction site.
+the state derivation cross-product, when a badge is allowed to appear at all (a badge that flickers
+with an agent's progress is a distraction no screenshot review catches), and every argv construction
+site.
 
 The integration suite contains the **release gate**: dispatch a real job, attach, close the tab, and
 prove the job is *still doing work* afterwards. If that test fails, the product does not work,

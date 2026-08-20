@@ -31,7 +31,11 @@ The idea this specification expands, verbatim from the first commit:
 > CLosing the file does not actually close the session - so I can give agent a task and close the tab.
 > If there is ongoing work in the session, it should have dot icon in the tree.
 
-The idea survives research intact. What changed is **how much of it we build**.
+The idea survives research intact. What changed is **how much of it we build** — and one deliberate
+departure: the ongoing-work dot is *not* badged by default. Watching a badge tick along with an agent
+turned out to be a distraction rather than information; the Explorer now speaks only when a session
+wants the user — a question, or an ending (R-306). `sessionFiles.decorations.level: "all"` puts the dot
+back for anyone who wants it, and the dot still lives in the tooltip and the tree row regardless.
 
 ### 1.1 What research changed
 
@@ -96,17 +100,20 @@ A `.session` file is a **durable handle to a background Claude Code session**.
 
 ```
 repo/
-├─ src/api/
-│  ├─ fix-token-refresh.session      ● working
-│  └─ audit-rate-limits.session      ! needs input
+├─ src/api/                          !     ← something in here is waiting on you
+│  ├─ fix-token-refresh.session            working — and therefore silent (R-306)
+│  └─ audit-rate-limits.session      !     asked you a question
 ├─ src/web/
-│  └─ perf-first-paint.session       ✓ done
+│  └─ perf-first-paint.session       ✓     finished while you were elsewhere
 └─ docs/
-   └─ rewrite-onboarding.session     ○ idle
+   └─ rewrite-onboarding.session           idle at your prompt
 ```
 
+The Explorer badges only what wants you: a question, or an ending. Progress is deliberately unbadged
+— the tooltip and the tree row (§5.10) carry it for when you go looking (R-306).
+
 - **Open it** → an attached, fullscreen Claude Code TUI appears in the editor area.
-- **Close the tab** → the agent keeps working. The dot in the Explorer keeps updating.
+- **Close the tab** → the agent keeps working, quietly, and tells you when it wants you.
 - **Open it tomorrow** → you are back in the same conversation, wherever it got to.
 - **The folder it lives in is its working directory** → the tree becomes a map of who works on what.
 
@@ -344,8 +351,9 @@ open file
 - R-121 The CLI **MUST** be invoked as an argv array with no shell interposed — no string
   concatenation, at any call site (§8.2).
 - R-122 The tab name **MUST** be the file's basename (not `bash`, not the job id). The tab icon
-  **SHOULD** carry the state colour at creation; live changes are reflected in the Explorer badge,
-  tree and status bar, because terminal icons are immutable after creation.
+  **SHOULD** carry the state colour at creation; live changes are reflected in the tree, the status bar
+  and — when the session wants the user (R-306) — the Explorer badge, because terminal icons are
+  immutable after creation.
 - R-122a **The tab name is load-bearing, not cosmetic** (S-2): it is the *only* attachment identity that
   survives a window reload, and R-134a makes it the sole adoption key. It therefore **MUST** be unique
   among the open attachments of a window. Two session files with the same basename in different folders
@@ -452,7 +460,8 @@ The requirement the whole idea rests on, stated exhaustively.
 - R-135 After a reboot, jobs are stopped but their rows remain resumable 📄. Render as `stopped`
   (neutral, not an error); attach **MUST** revive.
 - R-136 A job reaped after ~1 h idle 📄 has no `pid` in `--json`. This is **normal** and **MUST NOT**
-  be shown as failure — the badge dims and the tooltip says *"process parked — open to resume"*.
+  be shown as failure — the rendering dims (the badge too, where one is shown at all) and the tooltip
+  says *"process parked — open to resume"*.
 
 ### 5.6 File operations
 
@@ -558,29 +567,55 @@ The requirement the whole idea rests on, stated exhaustively.
 - R-163 Two files **MUST NOT** bind to the same job. On detection, the newer file is marked
   conflicted and offered Rebind / Recreate.
 
-### 5.9 Status model and the dot
+### 5.9 Status model, and when the Explorer shows it
 
 Derived from `claude agents --json --all`. `state` is authoritative and always present; `status` and
 `pid` refine it, are **optional**, and appear together — verified: an `--exec` job reports `state:
 working` with neither, and an agent job is missing both for its first ~2 s ✅ (S-10). `waitingFor`
 **MUST** be treated as absent (see R-305).
 
-| Derived state | Condition | Badge | Colour | Tree icon | Meaning shown |
-| --- | --- | --- | --- | --- | --- |
-| **Working** | `state=working` | `●` | `charts.blue` | `sync~spin` | Ongoing work — *the origin idea's dot* |
-| **Needs input** | `state=blocked` ∧ `pid` ∧ **positive evidence** (R-305) | `!` | `charts.yellow` | `warning` | What it is waiting for, when known |
-| **Idle at prompt** | `state=blocked` ∧ no such evidence — **with or without `pid`**; without one it is an `--exec` shell job left at a prompt (orphan rows only in v1) | `○` | `descriptionForeground` | `circle-outline` | Your turn; nothing urgent. Never an alarm |
-| **Awaiting first prompt** | as above ∧ never prompted by us (R-302) | `○` | `descriptionForeground` | `circle-outline` | Fresh session, never prompted |
-| **Done** | `state=done` | `✓` | `charts.green` | `pass` | Finished |
-| **Failed** | `state=failed` | `✕` | `errorForeground` | `error` | Ended with an error |
-| **Stopped** | `state=stopped` | `–` | `disabledForeground` | `debug-stop` | Stopped, or ended by reboot; attach revives |
-| **Dangling** | bound, absent from `--json --all` | `?` | `descriptionForeground` | `question` | Job gone → R-150 |
-| **Unbound** | no binding | *(none)* | — | `circle-large-outline` | Open to start |
+The **Attention** column is what decides whether the Explorer says anything at all (R-306); the glyph
+is merely *what* it would say. `Glyph` and `Colour` describe the state everywhere it is rendered — tree
+rows, terminal tabs, tooltips — and are complete regardless of whether a badge is shown.
+
+| Derived state | Condition | Glyph | Attention | Colour | Tree icon | Meaning shown |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Working** | `state=working` | `●` | *none* | `charts.blue` | `sync~spin` | Ongoing work — *the origin idea's dot*, badged only at `level: all` |
+| **Needs input** | `state=blocked` ∧ `pid` ∧ **positive evidence** (R-305) | `!` | **question** | `charts.yellow` | `warning` | What it is waiting for, when known |
+| **Idle at prompt** | `state=blocked` ∧ no such evidence — **with or without `pid`**; without one it is an `--exec` shell job left at a prompt (orphan rows only in v1) | `○` | *none* | `descriptionForeground` | `circle-outline` | Your turn; nothing urgent. Never an alarm |
+| **Awaiting first prompt** | as above ∧ never prompted by us (R-302) | `○` | *none* | `descriptionForeground` | `circle-outline` | Fresh session, never prompted |
+| **Done** | `state=done` | `✓` | **finished** | `charts.green` | `pass` | Finished |
+| **Failed** | `state=failed` | `✕` | **finished** | `errorForeground` | `error` | Ended with an error |
+| **Stopped** | `state=stopped` | `–` | *none* | `disabledForeground` | `debug-stop` | Stopped, or ended by reboot; attach revives |
+| **Dangling** | bound, absent from `--json --all` | `?` | *none* | `descriptionForeground` | `question` | Job gone → R-150 |
+| **Unbound** | no binding | *(none)* | *none* | — | `circle-large-outline` | Open to start |
 
 - R-300 Badges **MUST** be ≤ 2 characters (API limit) and **MUST** pair with a colour and a tooltip;
   glyph-only signalling is not accessible (§11).
-- R-301 `propagate: true` **MUST** be set so a collapsed folder shows its most urgent descendant
-  state, priority **Needs input > Failed > Working > Done > Idle**.
+- R-301 Folder aggregation is computed by the extension, not delegated to `FileDecoration.propagate`:
+  the aggregate **MUST** be the most urgent *badged* descendant, priority **Needs input > Failed >
+  Working > Done > Idle**, and `propagate: false` **MUST** be set on every decoration so VS Code does
+  not bubble an arbitrary child up as well. At the default `attention` level only a **question** rolls
+  up (R-306), so the priority order above is fully exercised only at `level: all`.
+  *Original wording (`propagate: true`) was wrong in two ways*: it cannot express "most urgent", and
+  combined with computed folder decorations it double-decorates the ancestors.
+- R-306 **A badge is a request for attention, not a progress report.** Each state carries an
+  `attention` classification — `question`, `finished` or `none` — and the Explorer speaks only for the
+  first two:
+  - **Files** are badged when the session wants the user: it asked something (*Needs input*) or it
+    ended (*Done*, *Failed*). Every other state, **`working` included**, shows no badge. A badge that
+    changes while an agent works is motion, not information: it draws the eye on every poll and says
+    nothing the user must act on.
+  - **Folders MUST badge only for a question.** Work in progress must never light up an ancestor, and
+    neither does a finished session — the finished file carries its own `✓`, and a collapsed folder is
+    a list of what is waiting on the user. The accepted cost: a session that finishes inside a
+    collapsed folder is not announced there.
+  - `sessionFiles.decorations.level: "all"` restores a badge for every state, progress included, for
+    users who want the ambient view. The classification, both predicates and the folder rollup are
+    pure and unit-tested (R-304's sibling): a regression here is a distraction, and distraction is not
+    something a screenshot review catches.
+  - Progress is not hidden, only un-badged: it stays in the tooltip, the tree row (§5.10) and the
+    status bar, all of which are read on purpose rather than seen out of the corner of an eye.
 - R-302 A brand-new session **MUST NOT** render as "needs input". Although the CLI groups it under
   `state: blocked`, an alarm badge on every freshly created session is noise — hence the distinct
   *Awaiting first prompt* state.
@@ -747,7 +782,7 @@ All under `sessionFiles.*`, each with a `markdownDescription`, explicit default 
     "model": null, "effort": null, "permissionMode": null, "agent": null, "addDirs": []
   },
   "sessionFiles.decorations.enabled": true,
-  "sessionFiles.decorations.showIdle": true,
+  "sessionFiles.decorations.level": "attention",  // attention | all (R-306)
   "sessionFiles.decorations.propagateToFolders": true,
   "sessionFiles.tree.enabled": true,
   "sessionFiles.tree.showOtherProjects": false,
@@ -994,13 +1029,17 @@ therefore a **budgeted resource, not a free loop**.
 | --- | --- |
 | Activation (no session files present) | < 50 ms; nothing spawned until a session file is seen or a view opens |
 | Open → attached prompt (warm supervisor) | ≤ 1.5 s median, ≤ 4 s cold |
-| Dot latency after a real state change | ≤ 1 s with the fast path; ≤ `activeIntervalMs` without |
+| Status latency after a real state change | ≤ 1 s with the fast path; ≤ `activeIntervalMs` without — measured on the derived state, not on whether it is badged (R-306) |
 | CLI process time attributable to polling | < 5 % of one core at steady state (≈ 430 ms / 15 s) |
 | Extension host memory, 50 session files | < 30 MB |
 | Scale target | 200 session files, 20 live jobs, no visible UI lag |
 
 - R-810 Activation **MUST** be lazy: `workspaceContains:**/*.session`, `onCustomEditor`,
   `onView:sessionFiles.sessions`, `onCommand:*`. Never `*`.
+  *Manifest note:* only `workspaceContains` is **declared**. Since VS Code 1.74 the events for
+  contributed commands, custom editors and views are **generated from the contribution points**, and
+  declaring them anyway is flagged as removable by the manifest linter. The requirement is met by
+  contributing them, not by listing them.
 - R-811 A workspace with no `.session` files **MUST** cost nothing: no CLI spawn, no watcher, no
   status-bar item.
 
@@ -1025,7 +1064,7 @@ therefore a **budgeted resource, not a free loop**.
 
 ## 12. Documentation deliverables
 
-- **README** — what it is, a 30-second demo GIF (open → close → dot → reopen), the unofficial notice,
+- **README** — what it is, a 30-second demo GIF (open → close → `!` → reopen), the unofficial notice,
   requirements, the `.session` format, the trust model, coexistence notes.
 - **docs/troubleshooting.md** — the §5.11 table in user language, `claude doctor`,
   `claude daemon status`, where logs live, how to file a bug with the output channel.

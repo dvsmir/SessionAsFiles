@@ -20,6 +20,7 @@ async function main(): Promise<void> {
     await runTests({
       extensionDevelopmentPath,
       extensionTestsPath,
+      extensionTestsEnv: withoutHostLeakage(),
       launchArgs: [
         workspace,
         '--disable-extensions',
@@ -33,6 +34,32 @@ async function main(): Promise<void> {
     // Best-effort: a still-running `--exec` job may hold its log file open on Windows.
     fs.rmSync(workspace, { recursive: true, force: true, maxRetries: 3 });
   }
+}
+
+/**
+ * Strip the outer VS Code's environment from the child.
+ *
+ * This suite is usually launched from a shell that VS Code itself spawned — an integrated terminal, or
+ * a task, or an extension's child process. Such a shell inherits `ELECTRON_RUN_AS_NODE=1` plus the
+ * whole `VSCODE_*` wiring of the *host* window, and `@vscode/test-electron` hands its own environment
+ * straight to the VS Code it downloads. With `ELECTRON_RUN_AS_NODE` set, `Code.exe` starts as Node and
+ * tries to execute the first launch argument as a script:
+ *
+ *   Error: Cannot find module 'C:\…\Temp\session-files-it-XXXXXX'
+ *
+ * — the throwaway workspace folder, "not a module". Nothing about the extension is wrong when that
+ * happens, which is exactly why it costs an hour to diagnose. `undefined` is the way to *remove* a
+ * variable: `child_process` omits keys whose value is undefined, where an empty string would be
+ * inherited as a set-but-empty variable.
+ */
+function withoutHostLeakage(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith('ELECTRON_') || key.startsWith('VSCODE_')) {
+      env[key] = undefined;
+    }
+  }
+  return env;
 }
 
 void main().catch((error: unknown) => {

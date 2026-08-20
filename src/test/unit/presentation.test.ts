@@ -1,14 +1,27 @@
 /**
- * Presentation invariants (R-300, R-301, R-303, R-900, R-905). The accessibility rule is only real if
- * something checks it on every state, including states added later: a glyph *and* words, never colour
- * alone, and a badge that fits the two-character API limit.
+ * Presentation invariants (R-300, R-301, R-303, R-306, R-900, R-905). The accessibility rule is only
+ * real if something checks it on every state, including states added later: a glyph *and* words, never
+ * colour alone, and a badge that fits the two-character API limit.
+ *
+ * The other half is R-306 — *when* the Explorer speaks. A regression there is silent in the worst way:
+ * a badge that flickers along with an agent's progress is exactly the distraction the design rejects,
+ * and no screenshot review catches it reliably.
  */
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Derived, DerivedState } from '../../core/derive';
-import { comparePriority, PARKED_TOOLTIP, present, presentDerived } from '../../core/presentation';
+import {
+  attentionOf,
+  badgesFile,
+  badgesFolder,
+  comparePriority,
+  PARKED_TOOLTIP,
+  present,
+  presentDerived,
+  rollup,
+} from '../../core/presentation';
 
 const ALL_STATES: DerivedState[] = [
   'needs-input',
@@ -43,6 +56,7 @@ test('a badge is at most two characters — a hard API limit', () => {
   }
 });
 
+// The table describes every state; whether the Explorer *shows* it is `badgesFile`'s business, below.
 test('only "not started" is undecorated: an unbound file is not a status', () => {
   assert.equal(present('unbound').badge, undefined);
   assert.equal(present('unbound').color, undefined);
@@ -74,6 +88,77 @@ test('an unrecognised state falls back to neutral rather than throwing (R-713)',
   const fallback = present('surprise' as DerivedState);
   assert.equal(fallback.label, present('unknown').label);
   assert.equal(fallback.badge, '?');
+  // A state nobody has classified must not invent a reason to interrupt.
+  assert.equal(attentionOf('surprise' as DerivedState), 'none');
+});
+
+test('every state says why it would want the user, and progress never does (R-306)', () => {
+  for (const state of ALL_STATES) {
+    assert.ok(['question', 'finished', 'none'].includes(attentionOf(state)), `${state} is unclassified`);
+  }
+  assert.deepEqual(
+    ALL_STATES.filter((state) => attentionOf(state) === 'question'),
+    ['needs-input'],
+    'a question is a question — nothing else may pose as one',
+  );
+  assert.deepEqual(
+    ALL_STATES.filter((state) => attentionOf(state) === 'finished'),
+    ['failed', 'done'],
+    'ended is ended, well or badly',
+  );
+  // The point of R-306, stated where it can fail: working is progress, and progress is not an event.
+  assert.equal(attentionOf('working'), 'none');
+});
+
+test('a file badges only when the session wants something (R-306)', () => {
+  const badged = ALL_STATES.filter((state) => badgesFile(state, 'attention'));
+  assert.deepEqual(badged, ['needs-input', 'failed', 'done'], 'the whole default vocabulary');
+  assert.equal(badgesFile('working', 'attention'), false, 'no progress indicator');
+  for (const quiet of ['idle', 'awaiting-first', 'stopped', 'unknown', 'dangling', 'unbound'] as DerivedState[]) {
+    assert.equal(badgesFile(quiet, 'attention'), false, `${quiet} must stay quiet`);
+  }
+});
+
+test('level "all" brings back every glyph the table has (R-306)', () => {
+  for (const state of ALL_STATES) {
+    assert.equal(badgesFile(state, 'all'), present(state).badge !== undefined, state);
+  }
+  assert.equal(badgesFile('working', 'all'), true, 'the ambient view is still reachable');
+  assert.equal(badgesFile('unbound', 'all'), false, 'a file that never started is not a session');
+});
+
+test('a folder speaks only for a question, never for work in progress (R-301, R-306)', () => {
+  for (const state of ALL_STATES) {
+    assert.equal(badgesFolder(state, 'attention'), state === 'needs-input', state);
+    assert.equal(badgesFolder(state, 'all'), badgesFile(state, 'all'), `${state} at level all`);
+  }
+});
+
+test('the rollup keeps a folder clean unless something inside is asking (R-301, R-306)', () => {
+  const item = (state: DerivedState): { state: DerivedState } => ({ state });
+  const stateOf = (i: { state: DerivedState }): DerivedState => i.state;
+
+  // The distracting case, and the reason for the change: an agent hard at work, plus a finished one.
+  const busy = [item('working'), item('done'), item('idle')];
+  assert.equal(rollup(busy, stateOf, 'attention'), undefined, 'nothing here needs the user');
+
+  // Add a question and the ancestor lights up — for the question, not for the work.
+  const asking = [...busy, item('needs-input')];
+  const rolled = rollup(asking, stateOf, 'attention');
+  assert.equal(rolled?.winner.state, 'needs-input');
+  assert.deepEqual(rolled?.visible.map(stateOf), ['needs-input'], 'the tooltip counts questions only');
+
+  // A failure is worth badging on the file, but it is not a question, so it does not roll up.
+  assert.equal(rollup([item('failed'), item('done')], stateOf, 'attention'), undefined);
+
+  // At level all the old behaviour is intact: everything counts and the worst state wins.
+  const everything = rollup(asking, stateOf, 'all');
+  assert.equal(everything?.winner.state, 'needs-input');
+  assert.equal(everything?.visible.length, 4);
+  assert.equal(rollup([item('done'), item('working')], stateOf, 'all')?.winner.state, 'working');
+
+  assert.equal(rollup([], stateOf, 'all'), undefined, 'an empty folder is not a status');
+  assert.equal(rollup([item('unbound')], stateOf, 'all'), undefined, 'nor is a folder of unstarted files');
 });
 
 test('parked keeps the badge and drops the emphasis (R-303, R-136)', () => {

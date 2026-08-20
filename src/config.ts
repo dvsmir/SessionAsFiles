@@ -6,6 +6,7 @@
 import * as vscode from 'vscode';
 
 import type { DispatchDefaults } from './core/argv';
+import type { DecorationLevel } from './core/presentation';
 import type { LogLevel } from './log';
 
 export type CwdStrategy = 'fileFolder' | 'workspaceRoot' | 'gitRoot';
@@ -71,13 +72,13 @@ export const config = {
 
   decorations(resource?: vscode.Uri): {
     enabled: boolean;
-    showIdle: boolean;
+    level: DecorationLevel;
     propagateToFolders: boolean;
   } {
     const c = scoped(resource);
     return {
       enabled: c.get<boolean>('decorations.enabled') ?? true,
-      showIdle: c.get<boolean>('decorations.showIdle') ?? true,
+      level: str(c, 'decorations.level', ['attention', 'all'], 'attention'),
       propagateToFolders: c.get<boolean>('decorations.propagateToFolders') ?? true,
     };
   },

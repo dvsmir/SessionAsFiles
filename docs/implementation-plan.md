@@ -204,13 +204,14 @@ The origin idea, end to end, on all three platforms.
 7. **The R-130 gate** — automated test: open, dispatch a prompt (or an `--exec` job), close the tab,
    poll `--json`, assert still `working`. Run on Windows, macOS, Linux. **Release blocker.**
 8. **StatusPoller + DecorationProvider** — adaptive cadence, watch trigger, backoff, frozen-stale
-   decorations, diffed decoration events (R-800…R-804).
+   decorations, diffed decoration events (R-800…R-804), and the attention rule (R-306): a badge for a
+   question or an ending, never for progress, and folders roll up questions only.
 9. **Lifecycle commands** — stop / restart / delete session / peek logs / new-session-in-folder /
    edit file, each with its confirmation and error mapping.
 10. **File operations** — rename/move (R-140), delete with `stopOnDelete` (R-142), activation
     reconciliation (R-143).
 
-**Exit criteria:** R-100…R-165, R-200…R-231, R-300…R-305, R-500…R-511 implemented and tested; §10.3
+**Exit criteria:** R-100…R-165, R-200…R-231, R-300…R-306, R-500…R-511 implemented and tested; §10.3
 budgets measured on a 50-file workspace; the R-130 gate green on three platforms.
 
 **One exception, found during step 6:** R-165 (eviction detection) is *not implementable as written* and
@@ -298,7 +299,10 @@ Scenarios to cover, each mapped to requirement ids:
 | `blocked`, no `pid` (an exited `--exec` job) | R-305: neutral, never an alarm |
 | `blocked`+`waiting`+`waitingFor` (never observed in practice — forward compatibility only) | R-305 evidence path: needs-input badge, tooltip text, notification, and the one-shot debug log recording that a background row finally carried it |
 | Tier 2 `state.json` missing, unparseable, or `detail`-less | R-311: row still renders, no error, detail line simply absent |
-| Job disappears from `--all` | `JOB_MISSING`, `?`, no automatic recovery (R-151) |
+| A session goes `working` | R-306: **no badge at all**, on the file and on every ancestor folder — the distraction guard |
+| A folder holding `working` + `done` + `idle` | R-306: folder clean; add a `needs-input` and it shows `!` for that alone |
+| `decorations.level: "all"` | Every state's glyph returns, folders show the worst descendant — the old behaviour still reachable |
+| Job disappears from `--all` | `JOB_MISSING`, tooltip *job not found* (the `?` badge only at `level: all`), no automatic recovery (R-151) |
 | Poll fails 5× | Backoff, `$(warning)`, decorations frozen with stale tooltip (R-502) |
 | Malformed JSON | Same as above, never a crash |
 | `daemon status` = not running, no jobs | **No warning** (R-511) |

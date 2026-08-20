@@ -1,4 +1,8 @@
+# What must NOT go into the .vsix. The bundle (dist/extension.js) is the only code that ships:
+# `main` points at it, and it has no runtime dependencies, so node_modules is dead weight.
 .vscode/**
+.vscode-test/**
+.sandbox/**
 .spikes/**
 .claude/**
 .git*
@@ -9,6 +13,10 @@ node_modules/**
 esbuild.js
 eslint.config.mjs
 tsconfig.json
+package-lock.json
 Spec.md
 **/*.map
 **/*.ts
+# `npm run package` writes into dist/, which ships — without this, each build would carry the
+# previous .vsix inside it.
+**/*.vsix
