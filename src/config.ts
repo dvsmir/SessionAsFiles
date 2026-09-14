@@ -5,7 +5,7 @@
 
 import * as vscode from 'vscode';
 
-import type { DispatchDefaults } from './core/argv';
+import { TUI_MODES, type DispatchDefaults, type TuiMode } from './core/argv';
 import type { DecorationLevel } from './core/presentation';
 import type { LogLevel } from './log';
 
@@ -19,6 +19,10 @@ export const MIN_POLL_INTERVAL_MS = 2000;
 
 function scoped(resource?: vscode.Uri): vscode.WorkspaceConfiguration {
   return vscode.workspace.getConfiguration('sessionFiles', resource ?? null);
+}
+
+function tuiMode(resource?: vscode.Uri): TuiMode {
+  return str(scoped(resource), 'terminal.tui', TUI_MODES, 'fullscreen');
 }
 
 function str<T extends string>(
@@ -67,8 +71,13 @@ export const config = {
       permissionMode: text('permissionMode'),
       agent: text('agent'),
       addDirs,
+      // Lives under `terminal.*` because it is a rendering choice, but it is a *dispatch* flag: the
+      // renderer belongs to the worker, and the attach client only relays its bytes (R-125).
+      tui: tuiMode(resource),
     };
   },
+
+  tui: tuiMode,
 
   decorations(resource?: vscode.Uri): {
     enabled: boolean;

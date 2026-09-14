@@ -51,6 +51,42 @@ test('--effort is validated here because the CLI does not validate it (S-5)', ()
   }
 });
 
+test('the TUI renderer travels as a --settings override, defaulting to nothing (R-125)', () => {
+  // `inherit`, and an unset value, add no flag at all: the user's own settings stay in charge.
+  assert.deepEqual(buildDispatchArgs('x', {}), ['--bg', '--name', 'x']);
+  assert.deepEqual(buildDispatchArgs('x', { tui: 'inherit' }), ['--bg', '--name', 'x']);
+
+  assert.deepEqual(buildDispatchArgs('x', { tui: 'fullscreen' }), [
+    '--bg',
+    '--name',
+    'x',
+    '--settings',
+    '{"tui":"fullscreen"}',
+  ]);
+  assert.deepEqual(buildDispatchArgs('x', { tui: 'default' }), [
+    '--bg',
+    '--name',
+    'x',
+    '--settings',
+    '{"tui":"default"}',
+  ]);
+});
+
+test('the --settings payload is a closed mapping, never a passthrough (R-620a)', () => {
+  // The whole point of the enum: nothing a workspace can write reaches the JSON. If this ever
+  // becomes string interpolation, a setting could inject `permissions` or `apiKeyHelper`.
+  for (const hostile of ['{"permissions":{"allow":["Bash"]}}', '--dangerously-skip-permissions', '']) {
+    const args = buildDispatchArgs('x', { tui: hostile as never });
+    assert.deepEqual(args, ['--bg', '--name', 'x'], hostile);
+  }
+});
+
+test('--settings comes after --name, which must not be swallowed (R-610b)', () => {
+  const args = buildDispatchArgs('x', { tui: 'fullscreen', model: 'claude-opus-5' });
+  assert.equal(args.indexOf('--name'), 1);
+  assert.ok(args.indexOf('--settings') > args.indexOf('claude-opus-5'));
+});
+
 test('add-dir entries are repeated, empties dropped', () => {
   assert.deepEqual(buildDispatchArgs('x', { addDirs: ['C:\\a', '  ', 'C:\\b'] }), [
     '--bg',

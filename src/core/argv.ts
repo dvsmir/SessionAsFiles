@@ -20,7 +20,17 @@ export type DispatchDefaults = {
   permissionMode?: string | null;
   agent?: string | null;
   addDirs?: string[];
+  tui?: TuiMode;
 };
+
+/**
+ * Which TUI renderer a dispatched session uses (R-125). `inherit` adds no flag at all, leaving the
+ * CLI's own resolution — the user's `~/.claude/settings.json`, `CLAUDE_CODE_NO_FLICKER`, and the
+ * auto-off cases (screen reader, tmux control mode, Windows over SSH, post-crash) — untouched.
+ */
+export type TuiMode = 'fullscreen' | 'default' | 'inherit';
+
+export const TUI_MODES = ['fullscreen', 'default', 'inherit'] as const;
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
@@ -75,12 +85,37 @@ export function buildDispatchArgs(name: string, defaults: DispatchDefaults): str
     }
   }
 
+  const settings = buildSettingsOverride(defaults.tui);
+  if (settings) {
+    args.push('--settings', settings);
+  }
+
   for (const arg of args) {
     if (FORBIDDEN.test(arg)) {
       throw new Error(`refusing to construct ${arg}`);
     }
   }
   return args;
+}
+
+/**
+ * The `--settings` payload (R-125). Verified (S-11): `claude --bg --settings '{"tui":"fullscreen"}'`
+ * reaches the worker's `launch.args` **and** is recorded in the job's `respawnFlags`, so `respawn`
+ * — the extension's Restart — keeps the renderer without a second flag.
+ *
+ * This is a *closed* mapping from an enum to one of two literal strings, never a JSON passthrough.
+ * A setting that let a workspace inject arbitrary settings JSON would hand it `permissions`,
+ * `apiKeyHelper` and `env` in a single value — the same class of hole R-620 closes for flags.
+ */
+function buildSettingsOverride(tui: TuiMode | undefined): string | undefined {
+  switch (tui) {
+    case 'fullscreen':
+      return '{"tui":"fullscreen"}';
+    case 'default':
+      return '{"tui":"default"}';
+    default:
+      return undefined;
+  }
 }
 
 /** The attach client: the whole of it (R-120). */

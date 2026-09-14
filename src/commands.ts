@@ -348,6 +348,7 @@ async function buildDoctorReport(deps: CommandDeps): Promise<string> {
   lines.push(`- open action: \`${config.openAction()}\``);
   lines.push(`- poll: ${poll.activeIntervalMs} ms active / ${poll.idleIntervalMs} ms idle`);
   lines.push(`- graceful detach: ${config.gracefulDetach()}`);
+  lines.push(`- session renderer: \`${config.tui()}\` (per session; your own settings are untouched)`);
   lines.push(`- terminal.integrated.enablePersistentSessions: ${config.persistentSessionsEnabled()}`);
   lines.push('');
 

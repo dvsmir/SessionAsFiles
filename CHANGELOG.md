@@ -6,6 +6,16 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+### Added
+
+- `sessionFiles.terminal.tui` (default `fullscreen`): sessions the extension starts use Claude Code's
+  alt-screen renderer — no flicker, and scrollback virtualised inside the session instead of spilled
+  into a tab you also scroll. It travels per session as `--settings`, so **your own
+  `~/.claude/settings.json` is never modified** and `claude` in a plain terminal is unaffected. The
+  flag is recorded in the job's `respawnFlags`, so **Session: Restart** keeps the renderer. `default`
+  returns the classic renderer, with VS Code's own scrollback, find and selection; `inherit` adds no
+  flag and leaves the choice entirely to the CLI. Applies at session creation (R-125, S-11).
+
 ## [0.1.0] — internal, unpublished
 
 M1: a `.session` file is a working durable handle to a Claude Code background job.

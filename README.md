@@ -93,6 +93,7 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Close the tab without stopping the job | just close it — this is the whole point |
 | Detach explicitly (graceful, `^Z`) | `Session: Detach` from the terminal tab's context menu |
 | Adopt terminals that survived a window reload | automatic, when `terminal.integrated.enablePersistentSessions` is on |
+| A renderer suited to an editor tab | `sessionFiles.terminal.tui` defaults to `fullscreen`, per session — your own settings file is untouched |
 | Explorer badges, only when a session wants you | `!` it asked something · `✓` it finished · `✕` it failed. Progress is not badged |
 | Folder rollup | a folder shows `!` when something inside is waiting on you — and nothing while agents work |
 | Stop / restart / delete | `Session: Stop`, `Session: Restart`, `Session: Delete Session` |
@@ -113,6 +114,7 @@ sending a first prompt from the file, worktrees, `--resume`.
 | `sessionFiles.cwdStrategy` | `fileFolder` | Where the job runs: the file's folder, the workspace root, or the enclosing git root. |
 | `sessionFiles.openAction` | `createAndAttach` | `peek` shows the command and waits for you to confirm instead of dispatching. |
 | `sessionFiles.defaults` | all null | `model`, `effort`, `permissionMode`, `agent`, `addDirs` for new sessions. |
+| `sessionFiles.terminal.tui` | `fullscreen` | Which renderer a session the extension starts uses. Passed per session, so your own Claude settings file is never modified and `claude` in a plain terminal behaves exactly as before. `default` is the classic renderer, which gives VS Code's own scrollback, find and selection back; `inherit` adds no flag at all. Applies at creation — an existing session picks it up on **Session: Restart**. |
 | `sessionFiles.stopOnDelete` | `ask` | What happens to a running session when its file is deleted. `keep` never asks. |
 | `sessionFiles.decorations.level` | `attention` | `attention` badges only questions and endings; `all` badges every state, progress included. |
 | `sessionFiles.poll.activeIntervalMs` | `4000` | One `claude agents --json --all` per tick, never one per session. Clamped to ≥ 2000 ms. |

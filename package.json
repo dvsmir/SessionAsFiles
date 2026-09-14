@@ -358,6 +358,22 @@
           "scope": "machine",
           "markdownDescription": "%config.terminal.gracefulDetach%"
         },
+        "sessionFiles.terminal.tui": {
+          "type": "string",
+          "enum": [
+            "fullscreen",
+            "default",
+            "inherit"
+          ],
+          "enumDescriptions": [
+            "%config.terminal.tui.fullscreen%",
+            "%config.terminal.tui.default%",
+            "%config.terminal.tui.inherit%"
+          ],
+          "default": "fullscreen",
+          "scope": "machine",
+          "markdownDescription": "%config.terminal.tui%"
+        },
         "sessionFiles.stopOnDelete": {
           "type": "string",
           "enum": [

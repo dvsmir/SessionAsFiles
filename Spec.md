@@ -366,6 +366,30 @@ open file
   commands (detach, send selection). It never drives the TUI speculatively. The `\x1a` of R-132 **is**
   such a command — an explicit `Sessions: Detach` — and is the only control character the extension ever
   writes; naming it here removes the apparent contradiction.
+- R-125 The **renderer** an attachment shows is chosen at dispatch, not inherited from the user's own
+  configuration: `sessionFiles.terminal.tui` (default `fullscreen`) travels as
+  `--settings '{"tui":"fullscreen"}'`. An editor-area terminal is the case the classic main-screen
+  renderer handles worst — it repaints on resize and spills scrollback into a tab the user also scrolls —
+  so the alt-screen renderer is the better default *here* without being the right default for the user's
+  login shell. Three consequences the setting exists to make explicit:
+  - The user's `~/.claude/settings.json` **MUST NOT** be written, by this or any other setting. Sessions
+    started outside the extension are unaffected — that is the entire reason this is a dispatch flag and
+    not a settings edit. `inherit` adds no flag at all, returning the decision to the CLI: its own
+    settings, `CLAUDE_CODE_NO_FLICKER`, and its automatic opt-outs (screen reader, tmux control mode,
+    Windows over SSH, post-crash). *Observed:* nothing in that resolution order suppresses the
+    alt-screen renderer for a background worker ✅ (S-11).
+  - It applies **at creation**. The renderer belongs to the worker's pty and `claude attach` only relays
+    its bytes (R-120), so an existing session changes renderer through `Sessions: Restart` and no other
+    way. *Verified (S-11):* `--settings` lands in the worker's `launch.args` **and** in the job's
+    `respawnFlags`, so `respawn` carries it with no extra work — as S-5 found for every other dispatch
+    flag ✅.
+  - Under `fullscreen`, scrolling, find and selection belong to the session, not to VS Code. That is a
+    real trade, and the setting's `enumDescriptions` **MUST** say so: a user who wants VS Code's find
+    over the transcript needs `default`.
+- R-125a The `--settings` value **MUST** come from a closed mapping of R-125's enum to one of two literal
+  strings (§8.3), and the *visual* result is an acceptance test, not an automated one: `claude logs`
+  returns a normalised screen snapshot, so no headless probe can distinguish the two renderers
+  ⚠️ UNDETERMINED. What ships is verified delivery of the flag; the appearance is confirmed by looking.
 
 ### 5.5 Closing, detaching, reloading
 
@@ -778,7 +802,7 @@ All under `sessionFiles.*`, each with a `markdownDescription`, explicit default 
   "sessionFiles.cwdStrategy": "fileFolder",       // fileFolder | workspaceRoot | gitRoot
   "sessionFiles.allowOutsideWorkspace": false,
   "sessionFiles.openAction": "createAndAttach",   // createAndAttach | peek
-  "sessionFiles.defaults": {                      // the only source of dispatch flags (§4.2)
+  "sessionFiles.defaults": {                      // dispatch flags (§4.2) — with terminal.tui, the only source
     "model": null, "effort": null, "permissionMode": null, "agent": null, "addDirs": []
   },
   "sessionFiles.decorations.enabled": true,
@@ -792,6 +816,7 @@ All under `sessionFiles.*`, each with a `markdownDescription`, explicit default 
   "sessionFiles.poll.idleIntervalMs": 15000,
   "sessionFiles.poll.useInternalFastPath": true,  // watch ~/.claude (§10.2)
   "sessionFiles.terminal.gracefulDetach": true,
+  "sessionFiles.terminal.tui": "fullscreen",      // fullscreen | default | inherit (R-125)
   "sessionFiles.stopOnDelete": "ask",             // ask | stop | keep
   "sessionFiles.gitExclude": "ask",               // ask | always | never
   "sessionFiles.logLevel": "info"
@@ -856,10 +881,19 @@ had to cover for the earlier field-bearing format is simply gone (§4.2); what r
 
 ### 8.3 What a file can and cannot influence
 
-- R-620 Dispatch flags come **only** from `sessionFiles.defaults` (R-110), plus two values that are
-  properties of the file itself rather than of its content: `--name` from the basename (R-112) and the
-  cwd from its folder (R-116). A file's *content* **MUST NOT** be able to set the permission mode, model,
-  agent, environment, extra directories, MCP config or settings path.
+- R-620 Dispatch flags come **only** from `sessionFiles.defaults` (R-110) and
+  `sessionFiles.terminal.tui` (R-125), plus two values that are properties of the file itself rather than
+  of its content: `--name` from the basename (R-112) and the cwd from its folder (R-116). A file's
+  *content* **MUST NOT** be able to set the permission mode, model, agent, environment, extra
+  directories, MCP config or settings path.
+- R-620a `--settings` is the only flag whose value is *structured*, and it **MUST** be emitted from a
+  closed mapping of R-125's enum to one of two literal strings — never interpolation, never a passthrough
+  of settings JSON, never a path. A setting that carried arbitrary settings JSON would hand a workspace
+  `permissions`, `apiKeyHelper` and `env` in a single value, which is the hole R-620 exists to close.
+  `sessionFiles.terminal.tui` is therefore `scope: "machine"` for R-612's reason rather than §7's — a
+  rendering choice scoped like a path, because it keeps a workspace out of the `--settings` sink
+  altogether. A regression test **MUST** assert that a hostile value for the setting yields no
+  `--settings` argument at all.
 - R-621 `--dangerously-skip-permissions` / `--allow-dangerously-skip-permissions` **MUST NOT** be
   derivable from any file, field or setting. The extension never passes them.
 - R-622 A `permissionMode` of `auto`, `dontAsk` or `bypassPermissions` in `sessionFiles.defaults`
@@ -1123,7 +1157,7 @@ Product-level; engineering spikes live in the implementation plan.
 | --- | --- |
 | ✅ | Verified by direct observation on CLI `2.1.234` / VS Code `1.133.0` / Windows 11. Evidence in [docs/cli-contract.md](docs/cli-contract.md) |
 | 📄 | Documented at `code.claude.com/docs`, not directly observed here |
-| 🔬 | Unverified assumption; a spike exists (S-#) and no shipped behaviour may silently depend on it. **No occurrences remain** — all ten M0 spikes (S-1…S-10) have run, so every requirement is now ✅, 📄 or ⚠️. Retained because the mark is the right one for anything added later |
+| 🔬 | Unverified assumption; a spike exists (S-#) and no shipped behaviour may silently depend on it. **No occurrences remain** — all ten M0 spikes (S-1…S-10) have run, as has S-11 during M1, so every requirement is now ✅, 📄 or ⚠️. Retained because the mark is the right one for anything added later |
 | ⚠️ | **Investigated and left undetermined** — a spike ran and could not settle it. Stronger than 🔬: the requirement is written so the answer does not matter, and the spec says which way it degrades. Full list in [implementation-plan.md](docs/implementation-plan.md#left-open-by-observation-not-omission) |
 
 ## Appendix B — requirement index
@@ -1131,7 +1165,7 @@ Product-level; engineering spikes live in the implementation plan.
 | Range | Area |
 | --- | --- |
 | R-100…R-119 | Opening, creating, working directory |
-| R-120…R-124 | Attaching |
+| R-120…R-125a | Attaching, renderer |
 | R-130…R-136 | Closing, detaching, reload, reboot |
 | R-140…R-143 | File rename / move / delete |
 | R-150…R-152 | Lifecycle commands and recovery |

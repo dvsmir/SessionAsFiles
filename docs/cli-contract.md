@@ -84,6 +84,7 @@ settings or are derived from the file's *location* and *name*.
 | `--permission-mode <m>` | `sessionFiles.defaults.permissionMode` | Elevated modes confirmed once per workspace (R-622) |
 | `--agent <s>` | `sessionFiles.defaults.agent` | |
 | `--add-dir <p>` | `sessionFiles.defaults.addDirs[]` | Repeatable; outside-workspace paths confirmed (R-623) |
+| `--settings <json>` | `sessionFiles.terminal.tui` | ✅ **S-11**. Takes settings **JSON inline**, not only a path. The extension emits exactly `{"tui":"fullscreen"}` or `{"tui":"default"}` from a closed enum — never interpolation (R-620a). Lands in `launch.args` **and** `respawnFlags`, so `respawn` keeps it |
 | `--resume <id>` | Recovery only | ✅ S-4. Pass the prompt **inline**; **never** `--fork-session` (no-op under `--bg`, I-10). Yields a new id → re-bind (I-9) |
 | `--worktree [b]` | Setting, phase 4 | |
 | `--exec <cmd>` | — | ✅ **real but undocumented** (0 matches in `claude --help`). PTY-backed shell job, no transcript, **zero token cost** — the free stand-in for tests. See the two hazards below |
@@ -110,9 +111,13 @@ determined only by the resolved row (§4 binding) and its `state`. Useful coroll
 deliberately invalid `--model` writes a full `state.json` while failing before any API call, which is how
 S-5 captured `respawnFlags` at zero token cost.
 
-Dropped along with the file fields: `--allowed-tools` / `--disallowed-tools` / `--mcp-config` /
-`--settings` and any spawn-`env` injection. Per-session equivalents are set inside the session itself
-(`/permissions`, `/model`, `/agents`, `/add-dir`), which the CLI persists with the conversation.
+Dropped along with the file fields: `--allowed-tools` / `--disallowed-tools` / `--mcp-config` and any
+spawn-`env` injection. Per-session equivalents are set inside the session itself (`/permissions`,
+`/model`, `/agents`, `/add-dir`), which the CLI persists with the conversation. **`--settings` came back
+for exactly one key** (R-125): it is the only way to give a dispatched session a renderer without editing
+the user's own `settings.json`, and it stays safe only because its value is a closed mapping from an enum
+to a literal, never a passthrough (R-620a). The general rule the dropped flags encode is unchanged — a
+structured value is a sink, so it gets an enum, not a string.
 
 Never used, at any setting: `--dangerously-skip-permissions`,
 `--allow-dangerously-skip-permissions` (R-621).
@@ -386,7 +391,8 @@ loaded and files remain openable as text (R-500).
 
 ## 10. Spikes referenced here
 
-Run 2026-08-18 against CLI 2.1.234 on Windows 11. Evidence files under `.spikes/`.
+Run 2026-08-18 against CLI 2.1.234 on Windows 11. Evidence files under `.spikes/`. S-11 is later —
+run 2026-09-14 during M1, when the renderer question arrived.
 
 | Id | Question | Outcome | Landed in |
 | --- | --- | --- | --- |
@@ -400,6 +406,7 @@ Run 2026-08-18 against CLI 2.1.234 on Windows 11. Evidence files under `.spikes/
 | S-8 | Any programmatic job rename? | ✅ **Resolved** — no CLI rename exists; two independent name stores | R-141 · §4 (I-12) |
 | S-9 | How do we invoke the CLI safely across install shapes? | ✅ **Resolved** — resolve to the native executable; every shell hop is exploitable | R-610, R-610a, R-610b, R-701 |
 | S-10 | What is the real `agents --json` row shape? | ✅ **Resolved** — four recorded facts were wrong; see §5 | R-202, R-203, R-222, R-302…R-305 · §5 |
+| S-11 | Can a dispatched session get `tui: fullscreen` **without** touching the user’s settings file? | ✅ **Resolved** — `--bg --settings '{"tui":"fullscreen"}'` is accepted, reaches `launch.args`, and is recorded in `respawnFlags` so Restart preserves it; nothing in the CLI's renderer resolution order suppresses fullscreen for a background worker. ⚠️ The *visual* confirmation is manual — `claude logs` returns a normalised snapshot, so no headless probe can tell the renderers apart | R-125, R-125a, R-620a · §3 |
 
 Two questions remain open **by observation, not by omission**, and are marked ⚠️ UNDETERMINED at every
 point they touch: the `claude logs` retention window (§7) and the predicate gating which completed rows
