@@ -3,13 +3,14 @@
  * it is where a session file is *seen*, so the badge is the product's status bar.
  *
  * Three deliberate choices:
- *  - A badge means "this session wants you" — a question, or an ending. Progress is deliberately
- *    silent (R-306): a badge that changes while an agent works is motion, not information, and the
- *    Explorer is not a progress bar.
+ *  - Two volumes (R-306). A session that wants you — a question, or an ending — gets a coloured badge
+ *    the eye lands on. A session that is merely working gets a weak one: a small dot in the ordinary
+ *    label colour, enough to see that it is still going, not enough to watch. Nothing else is badged
+ *    unless the user asks for the whole vocabulary.
  *  - Folder aggregation is computed here rather than left to `FileDecoration.propagate`, because the
  *    aggregate must be the *highest-priority* state among the sessions inside, not whichever child VS
- *    Code happens to bubble up first (R-301). At the default level a folder only ever reports a
- *    question, so an ancestor never lights up for work in progress.
+ *    Code happens to bubble up first (R-301). A collapsed folder therefore shows the most urgent thing
+ *    inside it, in the same two volumes.
  *  - When polling fails, the last known badge stays and the tooltip says since when it is stale
  *    (R-502). Blanking the badges would read as "all sessions ended".
  */
@@ -84,12 +85,12 @@ export class SessionDecorationProvider implements vscode.FileDecorationProvider,
     return {
       badge: presentation.badge,
       color: presentation.color ? new vscode.ThemeColor(presentation.color) : undefined,
-      // At the default level `visible` is the questions only, so counting all of `inside` would
-      // overstate what the badge is about.
+      // `visible` is what the badge is about at this level — at `attention` the questions only, so
+      // counting everything inside would overstate it.
       tooltip:
-        level === 'all'
-          ? vscode.l10n.t('{0} session(s): {1}', visible.length, this.summary(visible))
-          : vscode.l10n.t('{0} session(s) waiting for input', visible.length),
+        level === 'attention'
+          ? vscode.l10n.t('{0} session(s) waiting for input', visible.length)
+          : vscode.l10n.t('{0} session(s): {1}', visible.length, this.summary(visible)),
       propagate: false,
     };
   }

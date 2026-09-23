@@ -4,7 +4,8 @@ A `.session` file is a durable handle to a Claude Code background job.
 
 Open the file → an editor-area terminal running `claude attach <id>`.
 Close the tab → **the job keeps working**.
-Look at the Explorer → a badge appears when a session wants you: it asked something, or it finished.
+Look at the Explorer → a small dot while it works; a coloured badge, and a notification, when it wants
+you.
 
 The file itself holds one thing: the job id on line 1. The name comes from the file name, the state
 comes from the CLI. Everything after the first line break is yours and is never touched.
@@ -39,10 +40,12 @@ In the development host:
    `claude agents --json`, writes the id into line 1, and attaches. First dispatch takes a couple of
    seconds — the id does not exist until the job does.
 4. Type into the terminal as you would in any Claude session.
-5. **Close the tab.** The Explorer stays quiet — and that is deliberate: the job is still working, and
-   a badge ticking along with it would be motion rather than news. Hover the file to see `working` in
-   the tooltip; the badge appears when the session wants you (`!` it asked something, `✓` it finished).
-   Set `sessionFiles.decorations.level` to `all` if you would rather watch the progress dot.
+5. **Close the tab.** The file keeps a small `●` beside its name while the job works — the file name
+   itself does not change colour, so it reads as "still going" rather than as an alert. When the
+   session wants you the badge turns loud: `!` in yellow if it asked something (and a notification
+   appears), `✓` in green when it finished, `✕` in red if it failed. The status bar shows the same at a
+   glance for whichever tab you are on: `$(sparkle) 3 · $(sync~spin) 2 · 1!`. Set
+   `sessionFiles.decorations.level` to `attention` to drop the progress dot, or `all` to badge every state.
 6. Click the file again to re-attach.
 
 `npm run watch` rebuilds the bundle on change; use **Developer: Reload Window** in the development
@@ -94,8 +97,10 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Detach explicitly (graceful, `^Z`) | `Session: Detach` from the terminal tab's context menu |
 | Adopt terminals that survived a window reload | automatic, when `terminal.integrated.enablePersistentSessions` is on |
 | A renderer suited to an editor tab | `sessionFiles.terminal.tui` defaults to `fullscreen`, per session — your own settings file is untouched |
-| Explorer badges, only when a session wants you | `!` it asked something · `✓` it finished · `✕` it failed. Progress is not badged |
-| Folder rollup | a folder shows `!` when something inside is waiting on you — and nothing while agents work |
+| Explorer badges at two volumes | a weak `●` while a session works · `!` it asked something · `✓` it finished · `✕` it failed |
+| Folder rollup | a collapsed folder shows the most urgent thing inside it: a question beats an ending beats work in progress |
+| Notification when a session asks | a toast with Attach · Peek · Mute; never on a reload, never while you are looking at that terminal; bursts collapse into one summary |
+| Status bar | `$(sparkle) 3 · $(sync~spin) 2 · 1!` — tracked, working, waiting for you. Click for a pick, most urgent first |
 | Stop / restart / delete | `Session: Stop`, `Session: Restart`, `Session: Delete Session` |
 | Rename or move the file | the id goes with it; the job stays where it started, and the tooltip says where |
 | Delete the file from the Explorer | asks what to do with the job — `sessionFiles.stopOnDelete` decides |
@@ -103,8 +108,10 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Recover a file whose job is gone | `Session: Recover Session` — rebind to a live job, or re-create |
 | Keep session files out of git | offered once per workspace; writes `*.session` to `.git/info/exclude` |
 
-Not in M1 (M2 and later): the sessions tree view, the status bar item, notifications on state change,
-sending a first prompt from the file, worktrees, `--resume`.
+Not in M1 (M2 and later): the sessions tree view, sending a first prompt from the file, worktrees,
+`--resume`. One thing that is not coming: a live state indicator on the terminal tab itself. VS Code
+fixes a terminal's icon and colour at creation and offers no way to change them, which is why the
+status bar item exists.
 
 ## Settings worth knowing
 
@@ -116,7 +123,9 @@ sending a first prompt from the file, worktrees, `--resume`.
 | `sessionFiles.defaults` | all null | `model`, `effort`, `permissionMode`, `agent`, `addDirs` for new sessions. |
 | `sessionFiles.terminal.tui` | `fullscreen` | Which renderer a session the extension starts uses. Passed per session, so your own Claude settings file is never modified and `claude` in a plain terminal behaves exactly as before. `default` is the classic renderer, which gives VS Code's own scrollback, find and selection back; `inherit` adds no flag at all. Applies at creation — an existing session picks it up on **Session: Restart**. |
 | `sessionFiles.stopOnDelete` | `ask` | What happens to a running session when its file is deleted. `keep` never asks. |
-| `sessionFiles.decorations.level` | `attention` | `attention` badges only questions and endings; `all` badges every state, progress included. |
+| `sessionFiles.decorations.level` | `progress` | `progress` shows a weak dot for work plus loud badges for questions and endings; `attention` drops the dot; `all` badges every state. |
+| `sessionFiles.notifications` | `needsInput` | Toast when a session asks something. `all` adds finished and failed; `none` leaves it to the badges. |
+| `sessionFiles.statusBar.enabled` | `true` | The `$(sparkle) 3 · $(sync~spin) 2 · 1!` item. Hidden when no session file is bound. |
 | `sessionFiles.poll.activeIntervalMs` | `4000` | One `claude agents --json --all` per tick, never one per session. Clamped to ≥ 2000 ms. |
 | `sessionFiles.logLevel` | `info` | `debug` adds captured stdout/stderr for every invocation. |
 
@@ -133,9 +142,10 @@ npm run lint
 
 The unit tests cover the parts where a mistake is silent: the file format's byte preservation, the
 `agents --json` parser (three hazards, each of which alone stops every dispatch from ever binding),
-the state derivation cross-product, when a badge is allowed to appear at all (a badge that flickers
-with an agent's progress is a distraction no screenshot review catches), and every argv construction
-site.
+the state derivation cross-product, how loudly a badge may speak (a working session must neither gain
+an alert colour nor lose its dot — neither is something a screenshot review catches), when a state
+change earns a notification (never on a reload, never on the first poll, bursts collapse), the status
+bar text, and every argv construction site.
 
 The integration suite contains the **release gate**: dispatch a real job, attach, close the tab, and
 prove the job is *still doing work* afterwards. If that test fails, the product does not work,

@@ -64,9 +64,9 @@ The user sees one tab that becomes a live session. Consequences accepted:
 
 - The tab is a terminal afterwards, so it is *not* re-openable via `Open With` and does not appear as
   a dirty editor. Reopening the file re-runs step 1–4 and reveals the existing terminal (R-130).
-- Terminal icons are immutable after creation, so state colour on the tab is a snapshot; live state
-  lives in the tree, the status bar and — when the session wants you — the Explorer badge (R-122,
-  R-306).
+- Terminal icons, colours and names are immutable after creation, so the tab carries no state at all
+  — not even a snapshot, which would go stale and mislead. Live state lives in the Explorer badge, the
+  status bar item and notifications (R-122, R-306, R-320, R-330).
 - `Open With → Text Editor` and `Sessions: Edit Session File` always reach the raw file — one line of
   hex, plus whatever inert notes you keep below it (R-100, R-213).
 
@@ -217,8 +217,10 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
                        ┌────────────────┬───────────────────┼──────────────┐
                        ▼                ▼                   ▼              ▼
                   Decorations       Tree rows          Status bar    Notifications
-                (diffed, and       (grouped, all      (counts)      (transitions)
-                 attention-only)    states)
+                (diffed; weak      (grouped, all      (counts;      (transitions
+                 dot for work,      states)            weak spin,    into a question
+                 loud for a                            loud bg)      or an ending)
+                 request)
 ```
 
 - One unscoped `--all` call per poll, filtered client-side by cwd prefix — cheaper than per-folder
@@ -229,18 +231,29 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
   run serially or concurrently. This is why the row detail comes from a file read rather than
   `claude logs` (R-311), and why nothing in the pipeline may grow a per-row subprocess.
 - Watching `~/.claude` is a *trigger* only (Tier 2). Watch failure → timers alone, logged once.
-- **The Explorer is the quietest consumer** (R-306). The pipeline computes every state for every
-  consumer, but a decoration is only emitted when the session wants the user: a question
-  (`needs-input`) or an ending (`done`, `failed`). `working` produces no badge, and folders roll up
-  questions only — so an ancestor never flickers while an agent works. The decision is two pure
-  predicates plus a rollup in `core/presentation.ts` (`badgesFile`, `badgesFolder`, `rollup`), unit
-  tested without an extension host; `decorations.level: "all"` restores a badge per state. Progress
-  still reaches the tree rows and the status bar, which are read on purpose.
+- **The Explorer speaks at two volumes** (R-306). Each state carries an `attention` tier in
+  `core/presentation.ts`: `question` and `finished` are prominent (coloured badge), `progress` is weak
+  (`●` in `foreground`, so the label keeps its colour), `none` is silent. `decorations.level` picks
+  how much is shown — `progress` (default: prominent + the dot), `attention` (prominent only), `all`.
+  Folders mirror files at the default, worst state first, with the priority order arranged so the
+  prominent tier always outranks the weak one (`done` before `working`); at `attention` a folder rolls
+  up questions only. The decision is two pure predicates plus a rollup (`badgesFile`, `badgesFolder`,
+  `rollup`), unit tested without an extension host. A settings change repaints every decorated URI
+  directly, since the poll that follows only fires for changed states (R-410).
+- **The status bar is the tab's stand-in** (R-320, R-122). `core/summary.ts` turns the states into
+  `$(sparkle) 3 · $(sync~spin) 2 · 1!`; `ui/statusBar.ts` renders it and takes the warning background
+  only while something needs input. Click → `sessionFiles.showSessions`, a quick pick most urgent first.
 - `POLL_FAILED` → backoff 2 s → 60 s, status bar `$(warning)`, decorations **frozen** with a "stale
   since HH:MM" tooltip. Never silently wrong (R-502).
-- Notification transitions are computed from consecutive snapshots and persisted in `workspaceState`
-  so a reload does not re-announce (R-333). Coalesced above 2-in-5s (R-332). Suppressed when the
-  session's tab is visible and focused (R-330).
+- **Notifications** (`ui/notifications.ts` over the pure rules in `core/transitions.ts`). The last
+  *informed* state per file is remembered in `workspaceState`; `announces(previous, next, level)`
+  fires only for a real transition into `needs-input` (default) or, at `all`, `done`/`failed`. States
+  that carry no information about the job — `unbound`, `dangling`, `unknown` — are neither recorded
+  nor treated as a previous state, which is what stops the first poll after activation and every
+  window reload from re-announcing (R-333). Suppressed while the session's terminal is the active one
+  in a focused window (R-330). One poll's worth of transitions is batched (250 ms) and `coalesce`
+  collapses more than two toasts in five seconds into one summary (R-332). Mute is per file, keyed to
+  the bound job id, so a rebind lifts it (R-331).
 
 ---
 

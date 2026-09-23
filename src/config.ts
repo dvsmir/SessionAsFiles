@@ -6,7 +6,8 @@
 import * as vscode from 'vscode';
 
 import { TUI_MODES, type DispatchDefaults, type TuiMode } from './core/argv';
-import type { DecorationLevel } from './core/presentation';
+import { DECORATION_LEVELS, type DecorationLevel } from './core/presentation';
+import { NOTIFICATION_LEVELS, type NotificationLevel } from './core/transitions';
 import type { LogLevel } from './log';
 
 export type CwdStrategy = 'fileFolder' | 'workspaceRoot' | 'gitRoot';
@@ -87,9 +88,18 @@ export const config = {
     const c = scoped(resource);
     return {
       enabled: c.get<boolean>('decorations.enabled') ?? true,
-      level: str(c, 'decorations.level', ['attention', 'all'], 'attention'),
+      level: str(c, 'decorations.level', DECORATION_LEVELS, 'progress'),
       propagateToFolders: c.get<boolean>('decorations.propagateToFolders') ?? true,
     };
+  },
+
+  /** R-331: which transitions get a toast. `needsInput` is the default — a question, nothing else. */
+  notifications(resource?: vscode.Uri): NotificationLevel {
+    return str(scoped(resource), 'notifications', NOTIFICATION_LEVELS, 'needsInput');
+  },
+
+  statusBarEnabled(): boolean {
+    return scoped().get<boolean>('statusBar.enabled') ?? true;
   },
 
   poll(): { activeIntervalMs: number; idleIntervalMs: number; useInternalFastPath: boolean } {

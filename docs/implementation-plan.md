@@ -207,8 +207,11 @@ The origin idea, end to end, on all three platforms.
 7. **The R-130 gate** — automated test: open, dispatch a prompt (or an `--exec` job), close the tab,
    poll `--json`, assert still `working`. Run on Windows, macOS, Linux. **Release blocker.**
 8. **StatusPoller + DecorationProvider** — adaptive cadence, watch trigger, backoff, frozen-stale
-   decorations, diffed decoration events (R-800…R-804), and the attention rule (R-306): a badge for a
-   question or an ending, never for progress, and folders roll up questions only.
+   decorations, diffed decoration events (R-800…R-804), and the two-volume rule (R-306): a weak dot
+   for progress, a coloured badge for a question or an ending, folders rolling up the most urgent.
+   *Pulled forward from M2 alongside it:* the status bar item (R-320, R-321 in part) as the stand-in
+   for a live tab indicator the API cannot provide (R-122), and notifications on the transition into a
+   question (R-330…R-333) — the prominent half of the same design.
 9. **Lifecycle commands** — stop / restart / delete session / peek logs / new-session-in-folder /
    edit file, each with its confirmation and error mapping.
 10. **File operations** — rename/move (R-140), delete with `stopOnDelete` (R-142), activation
@@ -228,8 +231,10 @@ proposed. Only `exitStatus` is visible, and it cannot tell a detach, an eviction
 11. **Sessions tree** — grouping and ordering (R-310), row detail from `state.json`'s `detail` per S-7
     (R-311 — **not** `claude logs`), **orphan import** (R-312), context menu (R-313),
     `showOtherProjects` (R-314).
-12. **Status bar** (R-320) and its degraded-mode rendering (R-321).
-13. **Notifications** — transition detection, coalescing, mute, persistence (R-330…R-333).
+12. **Status bar** — shipped in M1 (step 8). Remaining here: the CLI-missing and supervisor-unreachable
+    renderings (R-321), and the click focusing the Sessions view once it exists (R-320).
+13. **Notifications** — shipped in M1 (step 8): transition detection, coalescing, mute, persistence
+    (R-330…R-333). Remaining here: nothing, unless the tree view wants its own "jump to" action.
 14. **Recovery flows** — recreate / rebind / resume+fork per S-4 (R-150…R-152), plus dangling
     rendering.
 15. **Concurrency** — the advisory attach registry and the cross-window takeover flow per S-1
@@ -302,9 +307,14 @@ Scenarios to cover, each mapped to requirement ids:
 | `blocked`, no `pid` (an exited `--exec` job) | R-305: neutral, never an alarm |
 | `blocked`+`waiting`+`waitingFor` (never observed in practice — forward compatibility only) | R-305 evidence path: needs-input badge, tooltip text, notification, and the one-shot debug log recording that a background row finally carried it |
 | Tier 2 `state.json` missing, unparseable, or `detail`-less | R-311: row still renders, no error, detail line simply absent |
-| A session goes `working` | R-306: **no badge at all**, on the file and on every ancestor folder — the distraction guard |
-| A folder holding `working` + `done` + `idle` | R-306: folder clean; add a `needs-input` and it shows `!` for that alone |
-| `decorations.level: "all"` | Every state's glyph returns, folders show the worst descendant — the old behaviour still reachable |
+| A session goes `working` | R-306: a **weak** `●` in `foreground` on the file — the label keeps its colour, and no alert colour is ever borrowed by a non-prominent state |
+| A folder holding `working` + `done` + `idle` | R-301/R-306: folder shows `✓` (the prominent tier outranks the weak one); add a `needs-input` and it shows `!` |
+| `decorations.level: "attention"` | The strict variant: no dot, and folders roll up questions only |
+| `decorations.level: "all"` | Every state's glyph returns, folders show the worst descendant |
+| `working` → `needs-input` between two polls | R-330: one toast with Attach · Peek · Mute; the same session going back to `working` and asking again toasts again |
+| First poll after activation / after a reload | R-333: **no toast**, whatever state the sessions are in — `dangling` is not a previous state, and the remembered state matches |
+| Three sessions ask within one poll | R-332: one summary toast, not three |
+| Status bar with 3 tracked, 2 working, 1 asking | R-320: `$(sparkle) 3 · $(sync~spin) 2 · 1!`, warning background; drop the question and the background goes |
 | Job disappears from `--all` | `JOB_MISSING`, tooltip *job not found* (the `?` badge only at `level: all`), no automatic recovery (R-151) |
 | Poll fails 5× | Backoff, `$(warning)`, decorations frozen with stale tooltip (R-502) |
 | Malformed JSON | Same as above, never a crash |

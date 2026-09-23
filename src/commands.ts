@@ -21,6 +21,8 @@ import type { Lifecycle } from './flows/lifecycle';
 import type { StatusPoller } from './poll/statusPoller';
 import { reportError, withProgress } from './ui/notify';
 import { stateLabel } from './ui/decorations';
+import { present } from './core/presentation';
+import { sortByUrgency } from './core/summary';
 import { SessionEditorProvider } from './editor/sessionEditorProvider';
 
 export type CommandDeps = {
@@ -185,6 +187,15 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
     register('sessionFiles.showOutput', () => {
       log.show();
     }),
+
+    // The status bar's click target and the summary notification's action (R-320, R-332): every
+    // session, most urgent first, and always a pick — even with one session, the user asked to look.
+    register('sessionFiles.showSessions', async () => {
+      const entry = await pickEntry(deps.registry, { always: true });
+      if (entry) {
+        await lifecycle.open(entry.uri);
+      }
+    }),
   ];
 }
 
@@ -255,18 +266,21 @@ async function resolveTarget(deps: CommandDeps, arg: unknown): Promise<SessionEn
   return pickEntry(registry);
 }
 
-async function pickEntry(registry: SessionRegistry): Promise<SessionEntry | undefined> {
-  const entries = registry.all();
+async function pickEntry(
+  registry: SessionRegistry,
+  options: { always?: boolean } = {},
+): Promise<SessionEntry | undefined> {
+  const entries = sortByUrgency(registry.all(), (entry) => entry.derived.state);
   if (entries.length === 0) {
     void vscode.window.showInformationMessage(vscode.l10n.t('No session files in this workspace yet.'));
     return undefined;
   }
-  if (entries.length === 1) {
+  if (entries.length === 1 && !options.always) {
     return entries[0];
   }
   const items = entries.map((entry) => ({
-    label: entry.label,
-    description: `${stateLabel(entry.derived.state)}${entry.id ? ` · ${entry.id}` : ''}`,
+    label: `$(${present(entry.derived.state).icon}) ${entry.label}`,
+    description: `${stateLabel(entry.derived.state)}${entry.id ? ` · ${entry.id}` : ''}${entry.detail ? ` · ${entry.detail}` : ''}`,
     detail: vscode.workspace.asRelativePath(entry.uri),
     entry,
   }));

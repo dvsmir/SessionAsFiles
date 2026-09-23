@@ -5,21 +5,32 @@
  * Colours are theme tokens, never hard-coded hex (R-905). Badges are at most two characters, which
  * is a hard API limit.
  *
- * The table describes every state; what the Explorer actually *shows* is a narrower question, and
- * `attention` answers it (R-306). A badge is a request for the user's attention, not a progress
- * report — so `working` is classified `none` and stays silent by default.
+ * The table describes every state; how loudly the Explorer *shows* it is a separate question, and
+ * `attention` answers it (R-306). Three tiers:
+ *
+ *  - `question` / `finished` — the session wants the user. Prominent: a coloured badge, and a
+ *    notification for a question (R-330).
+ *  - `progress` — the session is running and wants nothing. Weak on purpose: a small dot in the
+ *    ordinary label colour, so the tree says "still going" without pulling the eye.
+ *  - `none` — idle, stopped, gone. Silent unless the user asks for the whole vocabulary.
  */
 
 import type { Derived, DerivedState } from './derive';
 
-/** Why the Explorer would speak up: the session asked something, it ended, or neither (R-306). */
-export type Attention = 'question' | 'finished' | 'none';
+/**
+ * Why the Explorer would speak up, and how loudly: the session asked something, it ended, it is
+ * still running, or none of those (R-306).
+ */
+export type Attention = 'question' | 'finished' | 'progress' | 'none';
 
 /**
- * How much the Explorer shows. `attention` badges only what wants the user; `all` restores a badge
- * per state, including progress, for anyone who wants the old ambient view back.
+ * How much the Explorer shows. `progress` (the default) badges what wants the user plus a weak dot
+ * for work in progress; `attention` drops the dot and speaks only for a question or an ending; `all`
+ * restores a badge per state, idle and stopped included.
  */
-export type DecorationLevel = 'attention' | 'all';
+export type DecorationLevel = 'attention' | 'progress' | 'all';
+
+export const DECORATION_LEVELS: readonly DecorationLevel[] = ['attention', 'progress', 'all'];
 
 export type Presentation = {
   /** ≤ 2 characters, or undefined for "no badge at all". */
@@ -32,7 +43,7 @@ export type Presentation = {
   label: string;
   /** Folder aggregation order: lower wins (R-301). */
   priority: number;
-  /** Whether this state is worth interrupting the user for, and why (R-306). */
+  /** Whether this state is worth the user's attention, and how much (R-306). */
   attention: Attention;
 };
 
@@ -54,22 +65,24 @@ const TABLE: Record<DerivedState, Presentation> = {
     // Finished, badly. The user still has to come and look.
     attention: 'finished',
   },
-  working: {
-    badge: '●',
-    color: 'charts.blue',
-    icon: 'sync~spin',
-    label: 'working',
-    priority: 2,
-    // R-306: progress is not an event. A session getting on with it wants nothing.
-    attention: 'none',
-  },
   done: {
     badge: '✓',
     color: 'charts.green',
     icon: 'pass',
     label: 'done',
-    priority: 3,
+    priority: 2,
     attention: 'finished',
+  },
+  working: {
+    badge: '●',
+    // The ordinary label colour, deliberately: the dot is the signal, and the file name must not
+    // change colour while an agent works. Prominence is reserved for the two tiers above (R-306).
+    color: 'foreground',
+    icon: 'sync~spin',
+    label: 'working',
+    priority: 3,
+    // R-306: running is worth a glance, not an interruption. Weak everywhere it is shown.
+    attention: 'progress',
   },
   idle: {
     badge: '○',
@@ -143,35 +156,52 @@ export function comparePriority(a: DerivedState, b: DerivedState): number {
   return present(a).priority - present(b).priority;
 }
 
-/** Why this state would want the user — `none` for every state that is merely making progress. */
+/** Why this state would want the user — `none` for every state that is neither running nor asking. */
 export function attentionOf(state: DerivedState): Attention {
   return present(state).attention;
 }
 
+/** The two tiers that mean "the session wants you": a question, or an ending (R-306). */
+export function wantsUser(state: DerivedState): boolean {
+  const attention = attentionOf(state);
+  return attention === 'question' || attention === 'finished';
+}
+
 /**
  * Does a session *file* earn a badge at this level (R-306)? At `attention`, only a question or an
- * ending; at `all`, anything the table has a glyph for. `unbound` has no glyph either way — a file
- * that never started is not a session yet.
+ * ending; at `progress`, those plus the weak dot for work in progress; at `all`, anything the table
+ * has a glyph for. `unbound` has no glyph either way — a file that never started is not a session
+ * yet.
  */
 export function badgesFile(state: DerivedState, level: DecorationLevel): boolean {
   if (present(state).badge === undefined) {
     return false;
   }
-  return level === 'all' || attentionOf(state) !== 'none';
+  switch (level) {
+    case 'all':
+      return true;
+    case 'progress':
+      return wantsUser(state) || attentionOf(state) === 'progress';
+    case 'attention':
+      return wantsUser(state);
+  }
 }
 
 /**
  * Does it earn one on an *ancestor folder* (R-301)? At `attention`, only a question does: a
  * collapsed folder is a to-do list, and neither work in progress nor a finished session belongs on
- * it — the file itself carries those. At `all`, folders mirror files and the worst state wins.
+ * it — the file itself carries those. At `progress` and `all`, folders mirror files and the most
+ * urgent state wins, so a collapsed folder still says whether something inside is running, finished
+ * or asking.
  */
 export function badgesFolder(state: DerivedState, level: DecorationLevel): boolean {
-  return level === 'all' ? badgesFile(state, level) : attentionOf(state) === 'question';
+  return level === 'attention' ? attentionOf(state) === 'question' : badgesFile(state, level);
 }
 
 /**
  * The folder decision, whole: which descendants count at this level, and which of them the folder
- * speaks for. `undefined` means the folder stays clean — nothing inside is asking (R-301, R-306).
+ * speaks for. `undefined` means the folder stays clean — nothing inside is worth a badge (R-301,
+ * R-306).
  *
  * Generic over the item so it can be tested without a registry, and so the caller keeps whatever it
  * needs for the tooltip.

@@ -125,6 +125,11 @@
         "command": "sessionFiles.showOutput",
         "title": "%cmd.showOutput%",
         "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.showSessions",
+        "title": "%cmd.showSessions%",
+        "category": "%category%"
       }
     ],
     "menus": {
@@ -199,6 +204,10 @@
         },
         {
           "command": "sessionFiles.doctor",
+          "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.showSessions",
           "when": "!sessionFiles.untrusted"
         }
       ]
@@ -315,14 +324,16 @@
         "sessionFiles.decorations.level": {
           "type": "string",
           "enum": [
+            "progress",
             "attention",
             "all"
           ],
           "enumDescriptions": [
+            "%config.decorations.level.progress%",
             "%config.decorations.level.attention%",
             "%config.decorations.level.all%"
           ],
-          "default": "attention",
+          "default": "progress",
           "scope": "resource",
           "markdownDescription": "%config.decorations.level%"
         },
@@ -331,6 +342,28 @@
           "default": true,
           "scope": "resource",
           "markdownDescription": "%config.decorations.propagateToFolders%"
+        },
+        "sessionFiles.notifications": {
+          "type": "string",
+          "enum": [
+            "needsInput",
+            "all",
+            "none"
+          ],
+          "enumDescriptions": [
+            "%config.notifications.needsInput%",
+            "%config.notifications.all%",
+            "%config.notifications.none%"
+          ],
+          "default": "needsInput",
+          "scope": "resource",
+          "markdownDescription": "%config.notifications%"
+        },
+        "sessionFiles.statusBar.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "%config.statusBar.enabled%"
         },
         "sessionFiles.poll.activeIntervalMs": {
           "type": "number",

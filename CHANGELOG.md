@@ -6,7 +6,32 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+### Changed
+
+- **Progress is badged again, weakly.** A working session shows a small `●` beside its name in the
+  Explorer, in the ordinary label colour — you can see it is still running without the file name
+  changing colour. A question (`!`, yellow) or an ending (`✓` green, `✕` red) stays prominent. The new
+  default is `sessionFiles.decorations.level: "progress"`; the previous behaviour — no progress dot at
+  all — is still there as `"attention"`, and `"all"` is unchanged (R-306).
+- Collapsed folders now roll up the most urgent thing inside them at the default level: a question
+  beats an ending beats work in progress. At `"attention"` folders still light up only for a question
+  (R-301).
+- Changing `sessionFiles.decorations.level` repaints the Explorer immediately instead of waiting for a
+  state change.
+
 ### Added
+
+- **Notifications when a session asks something.** A toast on the transition into *needs input*, with
+  Attach · Peek · Mute this session. Never on a poll that changed nothing, never while that session's
+  terminal is the active one, never again for the same state after a window reload, and more than two
+  within five seconds collapse into one summary. `sessionFiles.notifications` (`needsInput` default,
+  `all` adds finished and failed, `none`) (R-330…R-333).
+- **Status bar item**: `$(sparkle) 3 · $(sync~spin) 2 · 1!` — tracked, working, waiting for you.
+  Hidden when nothing is bound; takes the warning background only while a session needs input; swaps
+  the sparkle for a warning when the poll is stale. Click for a quick pick of sessions, most urgent
+  first (`Session: Show Sessions…`). `sessionFiles.statusBar.enabled` hides it (R-320, R-321).
+  This is the stand-in for a live indicator on the terminal tab, which VS Code's API does not allow:
+  a terminal's icon and colour are fixed at creation (R-122).
 
 - `sessionFiles.terminal.tui` (default `fullscreen`): sessions the extension starts use Claude Code's
   alt-screen renderer — no flicker, and scrollback virtualised inside the session instead of spilled

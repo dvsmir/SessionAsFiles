@@ -3,9 +3,10 @@
  * real if something checks it on every state, including states added later: a glyph *and* words, never
  * colour alone, and a badge that fits the two-character API limit.
  *
- * The other half is R-306 — *when* the Explorer speaks. A regression there is silent in the worst way:
- * a badge that flickers along with an agent's progress is exactly the distraction the design rejects,
- * and no screenshot review catches it reliably.
+ * The other half is R-306 — *how loudly* the Explorer speaks. Two regressions are silent in the worst
+ * way: a working session that gains colour and starts to look like an alert, and a working session
+ * that loses its dot and disappears from the tree altogether. Neither is something a screenshot
+ * review catches reliably.
  */
 
 import assert from 'node:assert/strict';
@@ -17,17 +18,19 @@ import {
   badgesFile,
   badgesFolder,
   comparePriority,
+  DECORATION_LEVELS,
   PARKED_TOOLTIP,
   present,
   presentDerived,
   rollup,
+  wantsUser,
 } from '../../core/presentation';
 
 const ALL_STATES: DerivedState[] = [
   'needs-input',
   'failed',
-  'working',
   'done',
+  'working',
   'idle',
   'awaiting-first',
   'stopped',
@@ -71,16 +74,29 @@ test('the yellow warning belongs to exactly one state (R-305)', () => {
   assert.deepEqual(yellow, ['needs-input'], 'nothing else may claim attention');
 });
 
-test('priorities are a strict total order, worst-first (R-301)', () => {
+test('working is weak by construction: a dot, and no colour change (R-306)', () => {
+  const working = present('working');
+  assert.equal(working.badge, '●', 'the origin idea: a dot in the tree');
+  assert.equal(working.color, 'foreground', 'the file name must not change colour while an agent works');
+  // The prominent tier is prominent *because* it is coloured; nothing else may borrow those colours.
+  const loud = new Set([present('needs-input').color, present('done').color, present('failed').color]);
+  for (const state of ALL_STATES.filter((s) => !wantsUser(s))) {
+    assert.ok(!loud.has(present(state).color), `${state} must not look like a question or an ending`);
+  }
+});
+
+test('priorities are a strict total order, most urgent first (R-301)', () => {
   const priorities = ALL_STATES.map((state) => present(state).priority);
   assert.equal(new Set(priorities).size, priorities.length, 'two states share a priority');
   const sorted = [...ALL_STATES].sort(comparePriority);
   assert.deepEqual(sorted, ALL_STATES, 'the table is already listed in aggregation order');
-  // The three that matter for a collapsed folder.
+  // What matters for a collapsed folder: a question beats an ending, and an ending beats progress —
+  // the prominent tier always wins over the weak one.
   assert.ok(comparePriority('needs-input', 'failed') < 0);
-  assert.ok(comparePriority('failed', 'working') < 0);
-  assert.ok(comparePriority('working', 'done') < 0);
-  assert.ok(comparePriority('done', 'unbound') < 0);
+  assert.ok(comparePriority('failed', 'done') < 0);
+  assert.ok(comparePriority('done', 'working') < 0, 'a finished session outranks a running one');
+  assert.ok(comparePriority('working', 'idle') < 0);
+  assert.ok(comparePriority('idle', 'unbound') < 0);
   assert.equal(comparePriority('idle', 'idle'), 0);
 });
 
@@ -92,9 +108,12 @@ test('an unrecognised state falls back to neutral rather than throwing (R-713)',
   assert.equal(attentionOf('surprise' as DerivedState), 'none');
 });
 
-test('every state says why it would want the user, and progress never does (R-306)', () => {
+test('every state says how loudly it wants the user (R-306)', () => {
   for (const state of ALL_STATES) {
-    assert.ok(['question', 'finished', 'none'].includes(attentionOf(state)), `${state} is unclassified`);
+    assert.ok(
+      ['question', 'finished', 'progress', 'none'].includes(attentionOf(state)),
+      `${state} is unclassified`,
+    );
   }
   assert.deepEqual(
     ALL_STATES.filter((state) => attentionOf(state) === 'question'),
@@ -106,59 +125,93 @@ test('every state says why it would want the user, and progress never does (R-30
     ['failed', 'done'],
     'ended is ended, well or badly',
   );
-  // The point of R-306, stated where it can fail: working is progress, and progress is not an event.
-  assert.equal(attentionOf('working'), 'none');
+  assert.deepEqual(
+    ALL_STATES.filter((state) => attentionOf(state) === 'progress'),
+    ['working'],
+    'only work in progress is progress',
+  );
+  assert.deepEqual(
+    ALL_STATES.filter(wantsUser),
+    ['needs-input', 'failed', 'done'],
+    'the prominent tier is exactly a question or an ending',
+  );
 });
 
-test('a file badges only when the session wants something (R-306)', () => {
-  const badged = ALL_STATES.filter((state) => badgesFile(state, 'attention'));
-  assert.deepEqual(badged, ['needs-input', 'failed', 'done'], 'the whole default vocabulary');
-  assert.equal(badgesFile('working', 'attention'), false, 'no progress indicator');
+test('the default level shows the weak dot plus what wants the user (R-306)', () => {
+  const badged = ALL_STATES.filter((state) => badgesFile(state, 'progress'));
+  assert.deepEqual(badged, ['needs-input', 'failed', 'done', 'working'], 'the whole default vocabulary');
+  assert.equal(badgesFile('working', 'progress'), true, 'you can see that it is running');
   for (const quiet of ['idle', 'awaiting-first', 'stopped', 'unknown', 'dangling', 'unbound'] as DerivedState[]) {
-    assert.equal(badgesFile(quiet, 'attention'), false, `${quiet} must stay quiet`);
+    assert.equal(badgesFile(quiet, 'progress'), false, `${quiet} must stay quiet`);
   }
+});
+
+test('level "attention" is the strict variant: no progress indicator at all (R-306)', () => {
+  const badged = ALL_STATES.filter((state) => badgesFile(state, 'attention'));
+  assert.deepEqual(badged, ['needs-input', 'failed', 'done']);
+  assert.equal(badgesFile('working', 'attention'), false, 'progress is not badged here');
 });
 
 test('level "all" brings back every glyph the table has (R-306)', () => {
   for (const state of ALL_STATES) {
     assert.equal(badgesFile(state, 'all'), present(state).badge !== undefined, state);
   }
-  assert.equal(badgesFile('working', 'all'), true, 'the ambient view is still reachable');
   assert.equal(badgesFile('unbound', 'all'), false, 'a file that never started is not a session');
 });
 
-test('a folder speaks only for a question, never for work in progress (R-301, R-306)', () => {
+test('the levels nest: each shows everything the quieter one does', () => {
+  for (const state of ALL_STATES) {
+    if (badgesFile(state, 'attention')) {
+      assert.ok(badgesFile(state, 'progress'), `${state} visible at attention but not progress`);
+    }
+    if (badgesFile(state, 'progress')) {
+      assert.ok(badgesFile(state, 'all'), `${state} visible at progress but not all`);
+    }
+  }
+  assert.deepEqual([...DECORATION_LEVELS], ['attention', 'progress', 'all']);
+});
+
+test('folders: questions only at "attention", the file rule otherwise (R-301, R-306)', () => {
   for (const state of ALL_STATES) {
     assert.equal(badgesFolder(state, 'attention'), state === 'needs-input', state);
+    assert.equal(badgesFolder(state, 'progress'), badgesFile(state, 'progress'), `${state} at level progress`);
     assert.equal(badgesFolder(state, 'all'), badgesFile(state, 'all'), `${state} at level all`);
   }
 });
 
-test('the rollup keeps a folder clean unless something inside is asking (R-301, R-306)', () => {
+test('the rollup shows the most urgent thing inside a folder (R-301, R-306)', () => {
   const item = (state: DerivedState): { state: DerivedState } => ({ state });
   const stateOf = (i: { state: DerivedState }): DerivedState => i.state;
 
-  // The distracting case, and the reason for the change: an agent hard at work, plus a finished one.
-  const busy = [item('working'), item('done'), item('idle')];
-  assert.equal(rollup(busy, stateOf, 'attention'), undefined, 'nothing here needs the user');
+  // The default: a running session shows as a weak dot on its folder; idle contributes nothing.
+  const busy = [item('working'), item('idle')];
+  const rolledBusy = rollup(busy, stateOf, 'progress');
+  assert.equal(rolledBusy?.winner.state, 'working');
+  assert.deepEqual(rolledBusy?.visible.map(stateOf), ['working'], 'the tooltip counts what is badged');
 
-  // Add a question and the ancestor lights up — for the question, not for the work.
-  const asking = [...busy, item('needs-input')];
-  const rolled = rollup(asking, stateOf, 'attention');
-  assert.equal(rolled?.winner.state, 'needs-input');
-  assert.deepEqual(rolled?.visible.map(stateOf), ['needs-input'], 'the tooltip counts questions only');
+  // A finished session outranks a running one: the prominent tier wins the folder.
+  assert.equal(rollup([item('working'), item('done')], stateOf, 'progress')?.winner.state, 'done');
+  // And a question outranks everything.
+  const asking = [item('working'), item('done'), item('idle'), item('needs-input')];
+  assert.equal(rollup(asking, stateOf, 'progress')?.winner.state, 'needs-input');
+  assert.equal(rollup(asking, stateOf, 'progress')?.visible.length, 3);
 
-  // A failure is worth badging on the file, but it is not a question, so it does not roll up.
+  // The strict level keeps the old behaviour: a folder speaks only for a question.
+  assert.equal(rollup([item('working'), item('done'), item('idle')], stateOf, 'attention'), undefined);
+  const strict = rollup(asking, stateOf, 'attention');
+  assert.equal(strict?.winner.state, 'needs-input');
+  assert.deepEqual(strict?.visible.map(stateOf), ['needs-input'], 'the tooltip counts questions only');
   assert.equal(rollup([item('failed'), item('done')], stateOf, 'attention'), undefined);
 
-  // At level all the old behaviour is intact: everything counts and the worst state wins.
+  // At level all everything counts and the worst state wins.
   const everything = rollup(asking, stateOf, 'all');
   assert.equal(everything?.winner.state, 'needs-input');
   assert.equal(everything?.visible.length, 4);
-  assert.equal(rollup([item('done'), item('working')], stateOf, 'all')?.winner.state, 'working');
+  assert.equal(rollup([item('idle'), item('working')], stateOf, 'all')?.winner.state, 'working');
 
   assert.equal(rollup([], stateOf, 'all'), undefined, 'an empty folder is not a status');
   assert.equal(rollup([item('unbound')], stateOf, 'all'), undefined, 'nor is a folder of unstarted files');
+  assert.equal(rollup([item('idle'), item('stopped')], stateOf, 'progress'), undefined, 'nothing running, nothing asking');
 });
 
 test('parked keeps the badge and drops the emphasis (R-303, R-136)', () => {

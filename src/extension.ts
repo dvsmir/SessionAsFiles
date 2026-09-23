@@ -26,6 +26,8 @@ import { SessionEditorProvider } from './editor/sessionEditorProvider';
 import { StatusPoller } from './poll/statusPoller';
 import { SessionFileStore } from './store/sessionFileStore';
 import { SessionDecorationProvider } from './ui/decorations';
+import { TransitionNotifier } from './ui/notifications';
+import { SessionStatusBar } from './ui/statusBar';
 
 export function activate(context: vscode.ExtensionContext): void {
   const log = new Logger();
@@ -66,6 +68,8 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
   const dispatcher = new Dispatcher(log, cli, store, registry, context);
   const lifecycle = new Lifecycle(log, cli, store, registry, attachments, dispatcher, tier2, context);
   const decorations = new SessionDecorationProvider(registry);
+  const notifier = new TransitionNotifier(log, registry, attachments, context);
+  const statusBar = new SessionStatusBar(registry);
   const poller = new StatusPoller(log, cli, registry, tier2, attachments);
   const fileOps = new FileOperations(log, cli, registry, attachments, dispatcher, poller);
 
@@ -73,6 +77,8 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
     registry,
     attachments,
     decorations,
+    notifier,
+    statusBar,
     poller,
     fileOps,
     vscode.window.registerCustomEditorProvider(
@@ -88,6 +94,10 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
     onConfigChange(() => {
       log.setLevel(config.logLevel());
       cli.reset();
+      // R-410: a new decoration level or status-bar toggle must show without a state change, and
+      // the poll that follows only repaints files whose state actually changed.
+      decorations.refresh(registry.all().map((entry) => entry.uri));
+      statusBar.render();
       poller.trigger('settings changed');
     }),
   );

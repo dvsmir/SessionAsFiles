@@ -31,11 +31,15 @@ The idea this specification expands, verbatim from the first commit:
 > CLosing the file does not actually close the session - so I can give agent a task and close the tab.
 > If there is ongoing work in the session, it should have dot icon in the tree.
 
-The idea survives research intact. What changed is **how much of it we build** — and one deliberate
-departure: the ongoing-work dot is *not* badged by default. Watching a badge tick along with an agent
-turned out to be a distraction rather than information; the Explorer now speaks only when a session
-wants the user — a question, or an ending (R-306). `sessionFiles.decorations.level: "all"` puts the dot
-back for anyone who wants it, and the dot still lives in the tooltip and the tree row regardless.
+The idea survives research intact. What changed is **how much of it we build** — and one refinement
+of the dot: it speaks at two volumes. The ongoing-work dot is there, as the origin asks, but it is
+deliberately *weak* — a small glyph in the ordinary label colour, enough to see that a session is still
+running and not enough to watch. When a session wants the user — a question, or an ending — the
+Explorer becomes *prominent*: a coloured badge, and for a question a notification too (R-306, R-330).
+An earlier draft dropped the dot entirely; it came back because knowing that work is still going on is
+information, so long as it does not compete with the things that need a hand.
+`sessionFiles.decorations.level: "attention"` is that stricter draft for anyone who prefers it, and
+`"all"` badges every state.
 
 ### 1.1 What research changed
 
@@ -101,16 +105,18 @@ A `.session` file is a **durable handle to a background Claude Code session**.
 ```
 repo/
 ├─ src/api/                          !     ← something in here is waiting on you
-│  ├─ fix-token-refresh.session            working — and therefore silent (R-306)
-│  └─ audit-rate-limits.session      !     asked you a question
+│  ├─ fix-token-refresh.session      ●     working — a small dot, no colour (R-306)
+│  └─ audit-rate-limits.session      !     asked you a question — yellow, and a notification
 ├─ src/web/
-│  └─ perf-first-paint.session       ✓     finished while you were elsewhere
+│  └─ perf-first-paint.session       ✓     finished while you were elsewhere — green
 └─ docs/
-   └─ rewrite-onboarding.session           idle at your prompt
+   └─ rewrite-onboarding.session           idle at your prompt — nothing to say
 ```
 
-The Explorer badges only what wants you: a question, or an ending. Progress is deliberately unbadged
-— the tooltip and the tree row (§5.10) carry it for when you go looking (R-306).
+The Explorer speaks at two volumes. A running session shows a weak dot, so you can see it is still
+going. A session that wants you — a question, or an ending — gets a coloured badge, and a question
+gets a notification as well (R-306, R-330). The status bar carries the same two volumes for whichever
+tab you happen to be on (R-320).
 
 - **Open it** → an attached, fullscreen Claude Code TUI appears in the editor area.
 - **Close the tab** → the agent keeps working, quietly, and tells you when it wants you.
@@ -350,10 +356,16 @@ open file
   `window.createTerminal({ location: { viewColumn }, shellPath: <resolved cli>, shellArgs: ['attach', job], cwd, name, iconPath, color, env })`.
 - R-121 The CLI **MUST** be invoked as an argv array with no shell interposed — no string
   concatenation, at any call site (§8.2).
-- R-122 The tab name **MUST** be the file's basename (not `bash`, not the job id). The tab icon
-  **SHOULD** carry the state colour at creation; live changes are reflected in the tree, the status bar
-  and — when the session wants the user (R-306) — the Explorer badge, because terminal icons are
-  immutable after creation.
+- R-122 The tab name **MUST** be the file's basename (not `bash`, not the job id). **The tab cannot
+  carry live state**: a terminal's icon, colour and name are fixed at creation and the API offers no
+  way to change them afterwards (`Terminal` exposes only readers; `Pseudoterminal.onDidChangeName` is
+  for extension-hosted terminals, which an attach client is not). A creation-time colour snapshot was
+  considered and rejected — a tab that stays blue after its session finished is misinformation, not a
+  weak indicator. Live state therefore lives in the Explorer badge (R-306), the **status bar** (R-320,
+  the always-visible stand-in for a tab indicator) and notifications (R-330). *Open (unverified):*
+  Claude Code's own `preferredNotifChannel: terminal_bell` plus VS Code's `terminal.integrated.enableVisualBell`
+  may put a bell overlay on the tab when the worker rings it — whether the attach client relays BEL is
+  untested and the setting is the user's, not this extension's.
 - R-122a **The tab name is load-bearing, not cosmetic** (S-2): it is the *only* attachment identity that
   survives a window reload, and R-134a makes it the sole adoption key. It therefore **MUST** be unique
   among the open attachments of a window. Two session files with the same basename in different folders
@@ -598,13 +610,14 @@ Derived from `claude agents --json --all`. `state` is authoritative and always p
 working` with neither, and an agent job is missing both for its first ~2 s ✅ (S-10). `waitingFor`
 **MUST** be treated as absent (see R-305).
 
-The **Attention** column is what decides whether the Explorer says anything at all (R-306); the glyph
-is merely *what* it would say. `Glyph` and `Colour` describe the state everywhere it is rendered — tree
-rows, terminal tabs, tooltips — and are complete regardless of whether a badge is shown.
+The **Attention** column decides how loudly the Explorer speaks (R-306): `question` and `finished`
+are prominent, `progress` is weak, `none` is silent by default. The glyph is merely *what* it would
+say. `Glyph` and `Colour` describe the state everywhere it is rendered — tree rows, tooltips, the
+status bar — and are complete regardless of whether a badge is shown.
 
 | Derived state | Condition | Glyph | Attention | Colour | Tree icon | Meaning shown |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Working** | `state=working` | `●` | *none* | `charts.blue` | `sync~spin` | Ongoing work — *the origin idea's dot*, badged only at `level: all` |
+| **Working** | `state=working` | `●` | **progress** | `foreground` | `sync~spin` | Ongoing work — *the origin idea's dot*, weak on purpose: the label keeps its ordinary colour |
 | **Needs input** | `state=blocked` ∧ `pid` ∧ **positive evidence** (R-305) | `!` | **question** | `charts.yellow` | `warning` | What it is waiting for, when known |
 | **Idle at prompt** | `state=blocked` ∧ no such evidence — **with or without `pid`**; without one it is an `--exec` shell job left at a prompt (orphan rows only in v1) | `○` | *none* | `descriptionForeground` | `circle-outline` | Your turn; nothing urgent. Never an alarm |
 | **Awaiting first prompt** | as above ∧ never prompted by us (R-302) | `○` | *none* | `descriptionForeground` | `circle-outline` | Fresh session, never prompted |
@@ -618,28 +631,35 @@ rows, terminal tabs, tooltips — and are complete regardless of whether a badge
   glyph-only signalling is not accessible (§11).
 - R-301 Folder aggregation is computed by the extension, not delegated to `FileDecoration.propagate`:
   the aggregate **MUST** be the most urgent *badged* descendant, priority **Needs input > Failed >
-  Working > Done > Idle**, and `propagate: false` **MUST** be set on every decoration so VS Code does
-  not bubble an arbitrary child up as well. At the default `attention` level only a **question** rolls
-  up (R-306), so the priority order above is fully exercised only at `level: all`.
+  Done > Working > Idle** — the prominent tier always outranks the weak one, so a folder holding a
+  finished session and a running one shows `✓`, not `●` — and `propagate: false` **MUST** be set on
+  every decoration so VS Code does not bubble an arbitrary child up as well. At `level: attention`
+  only a **question** rolls up (R-306).
   *Original wording (`propagate: true`) was wrong in two ways*: it cannot express "most urgent", and
   combined with computed folder decorations it double-decorates the ancestors.
-- R-306 **A badge is a request for attention, not a progress report.** Each state carries an
-  `attention` classification — `question`, `finished` or `none` — and the Explorer speaks only for the
-  first two:
-  - **Files** are badged when the session wants the user: it asked something (*Needs input*) or it
-    ended (*Done*, *Failed*). Every other state, **`working` included**, shows no badge. A badge that
-    changes while an agent works is motion, not information: it draws the eye on every poll and says
-    nothing the user must act on.
-  - **Folders MUST badge only for a question.** Work in progress must never light up an ancestor, and
-    neither does a finished session — the finished file carries its own `✓`, and a collapsed folder is
-    a list of what is waiting on the user. The accepted cost: a session that finishes inside a
-    collapsed folder is not announced there.
-  - `sessionFiles.decorations.level: "all"` restores a badge for every state, progress included, for
-    users who want the ambient view. The classification, both predicates and the folder rollup are
-    pure and unit-tested (R-304's sibling): a regression here is a distraction, and distraction is not
-    something a screenshot review catches.
-  - Progress is not hidden, only un-badged: it stays in the tooltip, the tree row (§5.10) and the
-    status bar, all of which are read on purpose rather than seen out of the corner of an eye.
+- R-306 **Two volumes: weak for progress, prominent for a request.** Each state carries an
+  `attention` classification — `question`, `finished`, `progress` or `none`:
+  - **Prominent** — the session wants the user: it asked something (*Needs input*) or it ended
+    (*Done*, *Failed*). The badge is coloured (`charts.yellow`, `charts.green`, `errorForeground`) so
+    the file name itself changes colour, and a question is also announced (R-330). These are the only
+    states that may use those colours.
+  - **Weak** — the session is *Working*. The badge is the origin idea's dot, but in `foreground`, the
+    ordinary label colour: the file name does not change, only a small glyph appears beside it. This
+    says "still going" to someone who looks, and nothing to someone who does not. The dot appears once
+    when work starts and disappears when it ends; it does not tick, so it is not motion.
+  - **Silent** — idle, awaiting first prompt, stopped, dangling, unknown. Nothing is happening that
+    the tree needs to say; the tooltip and the tree row (§5.10) still carry it.
+  - `sessionFiles.decorations.level` picks how much of this is shown: **`progress`** (default) — the
+    prominent tier plus the weak dot; **`attention`** — the prominent tier only, for anyone who finds
+    even a still dot a distraction; **`all`** — a badge for every state, the ambient view. The levels
+    nest: each shows everything the quieter one does.
+  - **Folders** mirror files at `progress` and `all`, worst state first (R-301), so a collapsed folder
+    shows whether something inside is running, finished or asking. At `attention` a folder badges
+    only for a question — a collapsed folder is then a to-do list, and a session that finishes inside
+    one is not announced there.
+  - The classification, the predicates and the folder rollup are pure and unit-tested (R-304's
+    sibling). The two regressions the tests exist for: a working session that gains colour and starts
+    to look like an alert, and one that loses its dot and vanishes from the tree.
 - R-302 A brand-new session **MUST NOT** render as "needs input". Although the CLI groups it under
   `state: blocked`, an alarm badge on every freshly created session is noise — hence the distinct
   *Awaiting first prompt* state.
@@ -706,22 +726,35 @@ rows, terminal tabs, tooltips — and are complete regardless of whether a badge
   file · Copy job id · Copy conversation id.
 - R-314 `tree.showOtherProjects` (default off) reveals sessions outside the workspace, read-only.
 
-**Status bar**
+**Status bar** *(shipped in M1 as the stand-in for a live tab indicator, R-122)*
 
-- R-320 One item: `$(sparkle) 3 · 1!` — sessions tracked, and how many need input. Hidden at zero.
-  Click focuses the Sessions view; tooltip lists the top 5 by urgency.
+- R-320 One item: `$(sparkle) 3 · $(sync~spin) 2 · 1!` — sessions tracked, how many are working, how
+  many need input; a segment is omitted when its count is zero. Hidden at zero tracked. The spinner is
+  the **weak** cue; the `!` segment and `statusBarItem.warningBackground`, applied only while a session
+  needs input, are the **prominent** one — progress never takes the background (R-306). Click runs
+  `sessionFiles.showSessions`, a quick pick of every session most urgent first, which opens the chosen
+  one; when the Sessions view exists (M2) the click focuses it instead. Tooltip lists the top 5 by
+  urgency with state and detail. `sessionFiles.statusBar.enabled` hides it.
 - R-321 It **MUST** reflect degraded modes (CLI missing, supervisor unreachable, polling backed off)
-  with `$(warning)` and an actionable tooltip.
+  with `$(warning)` and an actionable tooltip. *Shipped:* a stale poll swaps `$(sparkle)` for
+  `$(warning)` and the tooltip says since when (R-502); CLI-missing and supervisor states land with M2.
 
-**Notifications**
+**Notifications** *(shipped in M1 — the prominent half of the indicator design)*
 
 - R-330 Notify on transitions **into** `needs input`, `done`, `failed` — never on every poll, never
-  for a session whose tab is currently visible and focused.
+  for a session whose terminal is the active one in a focused window (the question is already on
+  screen). A transition needs an **informed** previous state: `unbound`, `dangling` and `unknown` say
+  nothing about the job, so the first poll after activation — which moves every bound file from
+  "no row yet" to its real state — announces nothing, and neither does the first sighting of a file.
 - R-331 Actions: Attach · Peek · Mute this session. `notifications: needsInput|all|none` (default
-  `needsInput`).
-- R-332 Coalesce: >2 notifications within 5 s collapse into one summary (*"3 sessions need input"*).
+  `needsInput`: a question is announced, an ending is left to the Explorer badge). A question's toast
+  carries the Tier 2 `needs` text when there is one (*"fix-auth needs your input: permission to run
+  npm"*). Mute is per file and lifts by itself when the file is bound to a different job or deleted.
+- R-332 Coalesce: >2 notifications within 5 s collapse into one summary (*"3 sessions need your
+  input"*) whose action opens the sessions pick.
 - R-333 Notification state **MUST** survive reload (`workspaceState`), so a reload does not
-  re-announce everything.
+  re-announce everything: the last informed state per file is what is remembered, and it is pruned
+  when files disappear.
 
 ### 5.11 Errors and degraded modes
 
@@ -806,7 +839,7 @@ All under `sessionFiles.*`, each with a `markdownDescription`, explicit default 
     "model": null, "effort": null, "permissionMode": null, "agent": null, "addDirs": []
   },
   "sessionFiles.decorations.enabled": true,
-  "sessionFiles.decorations.level": "attention",  // attention | all (R-306)
+  "sessionFiles.decorations.level": "progress",   // progress | attention | all (R-306)
   "sessionFiles.decorations.propagateToFolders": true,
   "sessionFiles.tree.enabled": true,
   "sessionFiles.tree.showOtherProjects": false,
