@@ -30,6 +30,12 @@ export type SessionEntry = {
   row?: AgentRow;
   derived: Derived;
   facts: Facts;
+  /**
+   * R-307: the user has looked at this session *in its current derived state* — its terminal was the
+   * active one, or they peeked at its logs. An extension-side fact like `facts.everPrompted`: it
+   * resets whenever the state changes, so an ending or a question is news exactly once.
+   */
+  seen: boolean;
   /** Dispatch/attach working directory for this file, by the configured strategy. */
   cwd: string;
   /** Tier 2 progress text for the tooltip only (R-802). Never affects the badge. */
@@ -127,6 +133,7 @@ export class SessionRegistry implements vscode.Disposable {
       row: undefined,
       derived: { state: 'unbound', parked: false, tier1Evidence: false },
       facts: existing?.facts ?? { hasTranscript: false, everPrompted: false },
+      seen: false,
       cwd: existing?.cwd ?? path.dirname(uri.fsPath),
       problem: parsed.kind === 'unparseable' ? parsed.reason : undefined,
     };
@@ -135,6 +142,8 @@ export class SessionRegistry implements vscode.Disposable {
 
     this.recompute(entry);
     await this.enrich(entry);
+    // Re-reading the file is not a state change; the user's "seen" survives it unless the state moved.
+    entry.seen = existing !== undefined && existing.derived.state === entry.derived.state && existing.seen;
     this.warnAboutDuplicates(entry);
     if (!options.silent) {
       this.fire([uri]);
@@ -155,14 +164,32 @@ export class SessionRegistry implements vscode.Disposable {
     const touched: vscode.Uri[] = [];
     for (const entry of this.entriesByKey.values()) {
       const before = signature(entry);
+      const stateBefore = entry.derived.state;
       this.recompute(entry);
       await this.enrich(entry);
+      if (entry.derived.state !== stateBefore) {
+        // R-307: a new state is news the user has not looked at yet.
+        entry.seen = false;
+      }
       if (signature(entry) !== before) {
         touched.push(entry.uri);
       }
     }
     if (touched.length > 0) {
       this.fire(touched);
+    }
+  }
+
+  /**
+   * R-307: the user has looked at this session — its terminal became the active one, or they peeked
+   * at its logs. Consumers that render news (badges, the status bar background) go quiet for it until
+   * the state changes again. Fires only when something actually changed.
+   */
+  markSeen(uri: vscode.Uri): void {
+    const entry = this.entriesByKey.get(uri.toString());
+    if (entry && !entry.seen) {
+      entry.seen = true;
+      this.fire([uri]);
     }
   }
 
@@ -298,6 +325,7 @@ function signature(entry: SessionEntry): string {
     entry.derived.state,
     entry.derived.parked ? 'parked' : '',
     entry.derived.evidence ?? '',
+    entry.seen ? 'seen' : '',
     entry.detail ?? '',
   ].join('|');
 }

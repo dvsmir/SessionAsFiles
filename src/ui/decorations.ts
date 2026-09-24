@@ -56,7 +56,8 @@ export class SessionDecorationProvider implements vscode.FileDecorationProvider,
     if (!entry) {
       return undefined;
     }
-    if (!badgesFile(entry.derived.state, level)) {
+    if (!badgesFile(entry.derived.state, level, entry.seen)) {
+      // Either the state is quiet at this level, or it is news the user has already read (R-307).
       return undefined;
     }
     const presentation = presentDerived(entry.derived);
@@ -73,7 +74,11 @@ export class SessionDecorationProvider implements vscode.FileDecorationProvider,
   }
 
   private decorateFolder(uri: vscode.Uri, level: DecorationLevel): vscode.FileDecoration | undefined {
-    const rolled = rollup(this.registry.inFolder(uri), (entry) => entry.derived.state, level);
+    const rolled = rollup(
+      this.registry.inFolder(uri),
+      (entry) => ({ state: entry.derived.state, seen: entry.seen }),
+      level,
+    );
     if (!rolled) {
       return undefined;
     }

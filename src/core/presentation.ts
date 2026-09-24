@@ -168,53 +168,78 @@ export function wantsUser(state: DerivedState): boolean {
 }
 
 /**
- * Does a session *file* earn a badge at this level (R-306)? At `attention`, only a question or an
- * ending; at `progress`, those plus the weak dot for work in progress; at `all`, anything the table
- * has a glyph for. `unbound` has no glyph either way — a file that never started is not a session
- * yet.
+ * What a consumer needs to decide how loudly to speak: the state, and whether the user has already
+ * looked at the session in that state (R-307). `seen` is an extension-side fact — it comes from the
+ * user's own actions, never from the CLI.
  */
-export function badgesFile(state: DerivedState, level: DecorationLevel): boolean {
+export type Signal = { state: DerivedState; seen: boolean };
+
+/**
+ * R-307: a prominent badge is news, and news that has been read stops being news. Once the user has
+ * looked at a session — its terminal was the active one, or they peeked at its logs — a question or
+ * an ending drops to `none`. Progress is a fact, not news: the dot is never cleared by looking.
+ */
+export function effectiveAttention(state: DerivedState, seen: boolean): Attention {
+  const attention = attentionOf(state);
+  return seen && (attention === 'question' || attention === 'finished') ? 'none' : attention;
+}
+
+/**
+ * Does a session *file* earn a badge at this level (R-306, R-307)? At `attention`, only an unseen
+ * question or ending; at `progress`, those plus the weak dot for work in progress; at `all`,
+ * anything the table has a glyph for, seen or not — the ambient view shows state, not news.
+ * `unbound` has no glyph either way — a file that never started is not a session yet.
+ */
+export function badgesFile(state: DerivedState, level: DecorationLevel, seen = false): boolean {
   if (present(state).badge === undefined) {
     return false;
   }
+  const attention = effectiveAttention(state, seen);
   switch (level) {
     case 'all':
       return true;
     case 'progress':
-      return wantsUser(state) || attentionOf(state) === 'progress';
+      return attention !== 'none';
     case 'attention':
-      return wantsUser(state);
+      return attention === 'question' || attention === 'finished';
   }
 }
 
 /**
- * Does it earn one on an *ancestor folder* (R-301)? At `attention`, only a question does: a
+ * Does it earn one on an *ancestor folder* (R-301)? At `attention`, only an unseen question does: a
  * collapsed folder is a to-do list, and neither work in progress nor a finished session belongs on
  * it — the file itself carries those. At `progress` and `all`, folders mirror files and the most
  * urgent state wins, so a collapsed folder still says whether something inside is running, finished
  * or asking.
  */
-export function badgesFolder(state: DerivedState, level: DecorationLevel): boolean {
-  return level === 'attention' ? attentionOf(state) === 'question' : badgesFile(state, level);
+export function badgesFolder(state: DerivedState, level: DecorationLevel, seen = false): boolean {
+  return level === 'attention'
+    ? effectiveAttention(state, seen) === 'question'
+    : badgesFile(state, level, seen);
 }
 
 /**
  * The folder decision, whole: which descendants count at this level, and which of them the folder
  * speaks for. `undefined` means the folder stays clean — nothing inside is worth a badge (R-301,
- * R-306).
+ * R-306, R-307).
  *
  * Generic over the item so it can be tested without a registry, and so the caller keeps whatever it
  * needs for the tooltip.
  */
 export function rollup<T>(
   items: readonly T[],
-  stateOf: (item: T) => DerivedState,
+  signalOf: (item: T) => Signal,
   level: DecorationLevel,
 ): { winner: T; visible: T[] } | undefined {
-  const visible = items.filter((item) => badgesFolder(stateOf(item), level));
+  const visible = items.filter((item) => {
+    const signal = signalOf(item);
+    return badgesFolder(signal.state, level, signal.seen);
+  });
   if (visible.length === 0) {
     return undefined;
   }
-  const winner = visible.reduce((a, b) => (comparePriority(stateOf(a), stateOf(b)) <= 0 ? a : b));
+  const winner = visible.reduce((a, b) =>
+    comparePriority(signalOf(a).state, signalOf(b).state) <= 0 ? a : b,
+  );
   return { winner, visible };
 }

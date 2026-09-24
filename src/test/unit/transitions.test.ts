@@ -13,6 +13,7 @@ import {
   countKinds,
   isInformed,
   NOTIFICATION_LEVELS,
+  reconcileViewed,
   type Announcement,
 } from '../../core/transitions';
 
@@ -119,4 +120,30 @@ test('toasts already shown in the window count toward the limit (R-332)', () => 
 test('the summary counts by kind', () => {
   const counts = countKinds([a('needs-input', 'p'), a('needs-input', 'q'), a('done', 'r')]);
   assert.deepEqual(counts, { 'needs-input': 2, done: 1, failed: 0 });
+});
+
+// R-307: what the tracker remembers about "the user looked at this", and when it restores the flag.
+
+test('looking at a session records the state it was in (R-307)', () => {
+  assert.deepEqual(reconcileViewed(undefined, 'done', true), { viewed: 'done', restore: false });
+  assert.deepEqual(reconcileViewed('working', 'needs-input', true), { viewed: 'needs-input', restore: false });
+});
+
+test('after a reload a remembered match restores the seen flag (R-307)', () => {
+  assert.deepEqual(reconcileViewed('done', 'done', false), { viewed: 'done', restore: true });
+  assert.deepEqual(reconcileViewed('needs-input', 'needs-input', false), { viewed: 'needs-input', restore: true });
+});
+
+test('a state the user has not looked at forgets the memory, so the next ending is news again (R-307)', () => {
+  // done, looked at, restarted → working: the memory goes …
+  assert.deepEqual(reconcileViewed('done', 'working', false), { viewed: undefined, restore: false });
+  // … so when it finishes again there is nothing to match, and the badge comes back.
+  assert.deepEqual(reconcileViewed(undefined, 'done', false), { viewed: undefined, restore: false });
+});
+
+test('uninformed states neither confirm nor invalidate what was looked at (R-307, R-333)', () => {
+  // Every bound file is `dangling` between activation and the first poll; the memory must survive it.
+  assert.deepEqual(reconcileViewed('done', 'dangling', false), { viewed: 'done', restore: false });
+  assert.deepEqual(reconcileViewed('needs-input', 'unbound', false), { viewed: 'needs-input', restore: false });
+  assert.deepEqual(reconcileViewed(undefined, 'unknown', true), { viewed: undefined, restore: false });
 });

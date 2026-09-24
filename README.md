@@ -15,7 +15,7 @@ comes from the CLI. Everything after the first line break is yours and is never 
 Notes, a checklist, whatever — the extension preserves this byte for byte.
 ```
 
-Status: **M1 (v0.1, internal).** Developed and verified on Windows 11 with VS Code 1.133 and
+Status: **M1 (v0.2.0, internal).** Developed and verified on Windows 11 with VS Code 1.133 and
 `claude` from `~/.local/bin`. No runtime dependencies, no daemon of its own, no native modules.
 
 ## Running it locally (F5)
@@ -43,8 +43,9 @@ In the development host:
 5. **Close the tab.** The file keeps a small `●` beside its name while the job works — the file name
    itself does not change colour, so it reads as "still going" rather than as an alert. When the
    session wants you the badge turns loud: `!` in yellow if it asked something (and a notification
-   appears), `✓` in green when it finished, `✕` in red if it failed. The status bar shows the same at a
-   glance for whichever tab you are on: `$(sparkle) 3 · $(sync~spin) 2 · 1!`. Set
+   appears), `✓` in green when it finished, `✕` in red if it failed. Open the session and the loud
+   badge is read: it goes away, and comes back only if the state changes again. The status bar shows
+   the same at a glance for whichever tab you are on: `$(sparkle) 3 · $(sync~spin) 2 · 1!`. Set
    `sessionFiles.decorations.level` to `attention` to drop the progress dot, or `all` to badge every state.
 6. Click the file again to re-attach.
 
@@ -99,6 +100,7 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | A renderer suited to an editor tab | `sessionFiles.terminal.tui` defaults to `fullscreen`, per session — your own settings file is untouched |
 | Explorer badges at two volumes | a weak `●` while a session works · `!` it asked something · `✓` it finished · `✕` it failed |
 | Folder rollup | a collapsed folder shows the most urgent thing inside it: a question beats an ending beats work in progress |
+| Read on view | look at a session — open its terminal, switch to its tab, peek its logs — and its `!`/`✓`/`✕` badge clears until the state changes again. The `●` for running work stays; it is a fact, not news |
 | Notification when a session asks | a toast with Attach · Peek · Mute; never on a reload, never while you are looking at that terminal; bursts collapse into one summary |
 | Status bar | `$(sparkle) 3 · $(sync~spin) 2 · 1!` — tracked, working, waiting for you. Click for a pick, most urgent first |
 | Stop / restart / delete | `Session: Stop`, `Session: Restart`, `Session: Delete Session` |

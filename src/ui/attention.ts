@@ -1,17 +1,23 @@
 /**
- * Notifications on state transitions (R-330…R-333). The prominent half of the indicator design: the
- * Explorer dot says a session is running, and this says — once, when it happens — that one of them
- * has stopped running because it wants you.
+ * Attention: what the user has and has not seen, and the toasts that follow from it (R-307,
+ * R-330…R-333). The prominent half of the indicator design: the Explorer dot says a session is
+ * running; this component says — once, when it happens — that one of them has stopped running
+ * because it wants you, and then goes quiet again as soon as you have looked.
  *
- * Four rules keep it from becoming noise:
- *  - Only a *transition* counts, never a poll result (R-330). The previous informed state per file is
- *    remembered in `workspaceState`, so a window reload does not re-announce a session that was
- *    already waiting (R-333) — and the first poll after activation, which moves every bound file from
- *    "no row yet" to its real state, announces nothing either.
- *  - Not while the user is looking at it: a session whose terminal is the active one in a focused
- *    window is asking on screen already (R-330).
- *  - More than two toasts in five seconds collapse into one summary (R-332).
- *  - Mute is per file and lifts by itself when the file is bound to a different job (R-331).
+ * Two facts are kept per session file, both in `workspaceState` so a reload changes nothing:
+ *  - the last *informed* state, so a toast fires only on a real transition (R-330, R-333);
+ *  - the state the file was in when the user last looked at it, so a badge that has been read stays
+ *    read after a reload (R-307).
+ *
+ * "Looked at" means: the session's terminal became the active one in a focused window (opening it,
+ * switching to its tab, or the window regaining focus on it), or the user peeked at its logs. A state
+ * change that happens while the terminal is on screen is seen the moment it happens — which is also
+ * why it gets no toast (R-330).
+ *
+ * Toasts keep three more rules: more than two in five seconds collapse into one summary (R-332);
+ * mute is per file and lifts by itself when the file is bound to a different job (R-331); and
+ * `unbound`, `dangling` and `unknown` are never a previous state, so the first poll after activation
+ * announces nothing.
  */
 
 import * as vscode from 'vscode';
@@ -24,24 +30,29 @@ import {
   COALESCE_WINDOW_MS,
   countKinds,
   isInformed,
+  reconcileViewed,
   type Announcement,
 } from '../core/transitions';
 import type { Logger } from '../log';
 import type { SessionEntry, SessionRegistry } from '../model/registry';
 import type { AttachmentManager } from '../attach/attachmentManager';
 
-const SEEN_KEY = 'sessionFiles.notifications.seen';
+const LAST_STATE_KEY = 'sessionFiles.notifications.seen';
 const MUTED_KEY = 'sessionFiles.notifications.muted';
+const VIEWED_KEY = 'sessionFiles.attention.viewed';
 /** One poll updates many entries in one event; a short debounce turns that into one batch. */
 const FLUSH_DEBOUNCE_MS = 250;
 
 /** What a toast needs to know about a session, captured when the transition happened. */
 type Subject = { key: string; uri: vscode.Uri; label: string; id?: string; needs?: string };
 
-export class TransitionNotifier implements vscode.Disposable {
-  private seen: Record<string, DerivedState>;
+export class AttentionTracker implements vscode.Disposable {
+  /** Last informed state per file — the "previous" side of a transition (R-330). */
+  private lastState: Record<string, DerivedState>;
   /** File key → the job id that was muted. A different id on the same file lifts the mute. */
   private muted: Record<string, string>;
+  /** File key → the state the file was in when the user last looked at it (R-307). */
+  private viewed: Record<string, DerivedState>;
   private pending: Announcement<Subject>[] = [];
   private flushTimer: NodeJS.Timeout | undefined;
   private shownAt: number[] = [];
@@ -53,21 +64,33 @@ export class TransitionNotifier implements vscode.Disposable {
     private readonly attachments: AttachmentManager,
     private readonly context: vscode.ExtensionContext,
   ) {
-    this.seen = { ...(context.workspaceState.get<Record<string, DerivedState>>(SEEN_KEY) ?? {}) };
+    this.lastState = { ...(context.workspaceState.get<Record<string, DerivedState>>(LAST_STATE_KEY) ?? {}) };
     this.muted = { ...(context.workspaceState.get<Record<string, string>>(MUTED_KEY) ?? {}) };
-    this.disposables.push(registry.onDidChange((uris) => this.observe(uris)));
+    this.viewed = { ...(context.workspaceState.get<Record<string, DerivedState>>(VIEWED_KEY) ?? {}) };
+    this.disposables.push(
+      registry.onDidChange((uris) => this.observe(uris)),
+      vscode.window.onDidChangeActiveTerminal(() => this.markActiveSeen()),
+      vscode.window.onDidChangeWindowState((state) => {
+        if (state.focused) {
+          this.markActiveSeen();
+        }
+      }),
+    );
   }
 
   private observe(uris: readonly vscode.Uri[]): void {
     let dirty = false;
+    const restore: vscode.Uri[] = [];
+
     for (const uri of uris) {
       const key = uri.toString();
       const entry = this.registry.get(uri);
       if (!entry) {
         // The file is gone; so is anything remembered about it.
-        if (key in this.seen || key in this.muted) {
-          delete this.seen[key];
+        if (key in this.lastState || key in this.muted || key in this.viewed) {
+          delete this.lastState[key];
           delete this.muted[key];
+          delete this.viewed[key];
           dirty = true;
         }
         continue;
@@ -80,15 +103,31 @@ export class TransitionNotifier implements vscode.Disposable {
         continue;
       }
 
+      // R-307. On screen counts as seen the moment it happens; a remembered match after a reload
+      // restores the flag the reload dropped; a state the user has not looked at forgets the memory.
+      const onScreen = this.isOnScreen(entry);
+      const outcome = reconcileViewed(this.viewed[key], state, entry.seen || onScreen);
+      if (outcome.viewed !== this.viewed[key]) {
+        if (outcome.viewed === undefined) {
+          delete this.viewed[key];
+        } else {
+          this.viewed[key] = outcome.viewed;
+        }
+        dirty = true;
+      }
+      if (!entry.seen && (outcome.restore || onScreen)) {
+        restore.push(uri);
+      }
+
       if (this.muted[key] !== undefined && entry.id !== undefined && this.muted[key] !== entry.id) {
         delete this.muted[key];
         dirty = true;
       }
 
-      const previous = this.seen[key];
+      const previous = this.lastState[key];
       const kind = announces(previous, state, config.notifications(uri));
       if (previous !== state) {
-        this.seen[key] = state;
+        this.lastState[key] = state;
         dirty = true;
       }
       if (kind === undefined) {
@@ -98,7 +137,7 @@ export class TransitionNotifier implements vscode.Disposable {
         this.log.debug(`notification for ${entry.label} (${kind}) suppressed: muted`);
         continue;
       }
-      if (this.isOnScreen(entry)) {
+      if (onScreen) {
         // R-330: the question is already in front of the user.
         this.log.debug(`notification for ${entry.label} (${kind}) suppressed: terminal is active`);
         continue;
@@ -112,8 +151,30 @@ export class TransitionNotifier implements vscode.Disposable {
     if (dirty) {
       void this.persist();
     }
+    // After the loop: each call fires a registry change, which re-enters `observe` for that one URI
+    // with `seen` already true, so the memory is confirmed and nothing loops.
+    for (const uri of restore) {
+      this.registry.markSeen(uri);
+    }
     if (this.pending.length > 0) {
       this.scheduleFlush();
+    }
+  }
+
+  /** The session whose terminal the user is looking at right now, if it is one of ours (R-307). */
+  private markActiveSeen(): void {
+    const terminal = vscode.window.activeTerminal;
+    if (!terminal || !vscode.window.state.focused) {
+      return;
+    }
+    const attachment = this.attachments.attachmentForTerminal(terminal);
+    if (!attachment) {
+      return;
+    }
+    const entry = this.registry.get(attachment.fileUri);
+    if (entry && isInformed(entry.derived.state)) {
+      // The registry fires, `observe` sees `seen: true` and records what was looked at.
+      this.registry.markSeen(entry.uri);
     }
   }
 
@@ -182,6 +243,7 @@ export class TransitionNotifier implements vscode.Disposable {
 
     switch (choice) {
       case attach:
+        // Opening makes its terminal the active one, which marks it seen (R-307).
         await vscode.commands.executeCommand('sessionFiles.open', item.uri);
         return;
       case peek:
@@ -240,19 +302,17 @@ export class TransitionNotifier implements vscode.Disposable {
     // files it forgets.
     const live = new Set(this.registry.all().map((entry) => entry.key));
     if (live.size > 0) {
-      for (const key of Object.keys(this.seen)) {
-        if (!live.has(key)) {
-          delete this.seen[key];
-        }
-      }
-      for (const key of Object.keys(this.muted)) {
-        if (!live.has(key)) {
-          delete this.muted[key];
+      for (const record of [this.lastState, this.muted, this.viewed]) {
+        for (const key of Object.keys(record)) {
+          if (!live.has(key)) {
+            delete record[key];
+          }
         }
       }
     }
-    await this.context.workspaceState.update(SEEN_KEY, this.seen);
+    await this.context.workspaceState.update(LAST_STATE_KEY, this.lastState);
     await this.context.workspaceState.update(MUTED_KEY, this.muted);
+    await this.context.workspaceState.update(VIEWED_KEY, this.viewed);
   }
 
   dispose(): void {

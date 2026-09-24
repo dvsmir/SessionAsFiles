@@ -36,7 +36,10 @@ export class SessionStatusBar implements vscode.Disposable {
     }
     const entries = this.registry.all();
     const stale = this.registry.status.staleSince !== undefined;
-    const model = statusBarModel(countStates(entries.map((entry) => entry.derived.state)), stale);
+    const model = statusBarModel(
+      countStates(entries.map((entry) => ({ state: entry.derived.state, seen: entry.seen }))),
+      stale,
+    );
     if (!model.text) {
       this.item.hide();
       return;

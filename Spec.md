@@ -660,6 +660,24 @@ status bar — and are complete regardless of whether a badge is shown.
   - The classification, the predicates and the folder rollup are pure and unit-tested (R-304's
     sibling). The two regressions the tests exist for: a working session that gains colour and starts
     to look like an alert, and one that loses its dot and vanishes from the tree.
+- R-307 **A prominent badge is news, and news that has been read stops being news.** Once the user
+  has *looked at* a session — its terminal became the active one in a focused window (opening it,
+  switching to its tab, or the window regaining focus on it), or they peeked at its logs — a question
+  or an ending is **seen**: at `progress` and `attention` the file and its folders stop badging it,
+  and the status bar drops the warning background (R-320). It comes back only when the derived state
+  changes again — a restarted session that finishes a second time is news a second time. Rules:
+  - `seen` is an extension-side fact on the registry entry, like `everPrompted`; it resets on every
+    state change and **MUST** survive a reload (`workspaceState` remembers the state the file was in
+    when it was looked at, and restores the flag when the first poll reports the same state).
+  - A state change that happens while the terminal is on screen is seen the moment it happens — the
+    same predicate that suppresses its toast (R-330) — so nothing is ever badged at a user who is
+    already looking at it.
+  - **The working dot is a fact, not news, and is never cleared by looking.** Nor is anything at
+    `level: all`, which shows state rather than news. Idle and stopped have nothing to clear.
+  - A question the user looked at but did not answer stays a fact: the tooltip still says *needs
+    input*, the tree row (§5.10) still lists it, and the status bar still counts it in `N!` — only the
+    badge and the background go quiet. Accepted trade-off: a blocked session the user walked away from
+    is no longer shouted about in the tree; the count is the reminder.
 - R-302 A brand-new session **MUST NOT** render as "needs input". Although the CLI groups it under
   `state: blocked`, an alarm badge on every freshly created session is noise — hence the distinct
   *Awaiting first prompt* state.
@@ -730,8 +748,9 @@ status bar — and are complete regardless of whether a badge is shown.
 
 - R-320 One item: `$(sparkle) 3 · $(sync~spin) 2 · 1!` — sessions tracked, how many are working, how
   many need input; a segment is omitted when its count is zero. Hidden at zero tracked. The spinner is
-  the **weak** cue; the `!` segment and `statusBarItem.warningBackground`, applied only while a session
-  needs input, are the **prominent** one — progress never takes the background (R-306). Click runs
+  the **weak** cue; the `!` segment counts every open question as a fact, and
+  `statusBarItem.warningBackground` — applied only while a question is open that the user has **not
+  looked at** (R-307) — is the **prominent** one. Progress never takes the background (R-306). Click runs
   `sessionFiles.showSessions`, a quick pick of every session most urgent first, which opens the chosen
   one; when the Sessions view exists (M2) the click focuses it instead. Tooltip lists the top 5 by
   urgency with state and detail. `sessionFiles.statusBar.enabled` hides it.
@@ -743,7 +762,8 @@ status bar — and are complete regardless of whether a badge is shown.
 
 - R-330 Notify on transitions **into** `needs input`, `done`, `failed` — never on every poll, never
   for a session whose terminal is the active one in a focused window (the question is already on
-  screen). A transition needs an **informed** previous state: `unbound`, `dangling` and `unknown` say
+  screen, and is marked seen the moment it happens, R-307). A transition needs an **informed**
+  previous state: `unbound`, `dangling` and `unknown` say
   nothing about the job, so the first poll after activation — which moves every bound file from
   "no row yet" to its real state — announces nothing, and neither does the first sighting of a file.
 - R-331 Actions: Attach · Peek · Mute this session. `notifications: needsInput|all|none` (default
@@ -1204,7 +1224,7 @@ Product-level; engineering spikes live in the implementation plan.
 | R-150…R-152 | Lifecycle commands and recovery |
 | R-160…R-165 | Concurrency, attach takeover and locking |
 | R-200…R-231 | File format, write-back, git exclusion (R-204, R-205, R-206, R-232 retired — no fields) |
-| R-300…R-305 | Status derivation and decorations |
+| R-300…R-307 | Status derivation, decorations, and what counts as seen |
 | R-310…R-333 | Cockpit: tree, status bar, notifications |
 | R-400…R-411 | Commands and settings |
 | R-500…R-511 | Errors and degraded modes |

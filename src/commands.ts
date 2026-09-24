@@ -85,6 +85,8 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
       const entry = await resolveTarget(deps, arg);
       if (entry) {
         await lifecycle.peekLogs(entry);
+        // Reading the log is looking at the session (R-307).
+        deps.registry.markSeen(entry.uri);
       }
     }),
 

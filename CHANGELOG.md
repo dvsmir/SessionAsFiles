@@ -6,6 +6,11 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-09-23
+
+Internal, unpublished. The indicator redesign: weak for progress, loud for a request, quiet again
+once you have looked.
+
 ### Changed
 
 - **Progress is badged again, weakly.** A working session shows a small `●` beside its name in the
@@ -18,6 +23,11 @@ All notable changes to this extension are documented here, per
   (R-301).
 - Changing `sessionFiles.decorations.level` repaints the Explorer immediately instead of waiting for a
   state change.
+- **Loud badges clear once you have looked.** Open a session's terminal, switch to its tab, or peek
+  its logs, and its `!`, `✓` or `✕` badge goes away — on the file, on its folders, and as the status
+  bar's warning background — until the state changes again. Survives a window reload. The `●` for
+  running work is a fact rather than news and is never cleared; the status bar's `N!` count still
+  includes a question you looked at but did not answer (R-307).
 
 ### Added
 

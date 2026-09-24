@@ -85,6 +85,36 @@ export function coalesce<T>(
 /** Coalescing window, in milliseconds (R-332). */
 export const COALESCE_WINDOW_MS = 5_000;
 
+/**
+ * R-307 bookkeeping for "the user has looked at this session in this state", which must survive a
+ * reload. `viewed` is the state the file was in when the user last looked; `current` and `seen` are
+ * what the registry says now. Returns what to remember, and whether the registry's flag has to be
+ * restored (a reload dropped it, but the remembered state still matches).
+ *
+ *  - An uninformed `current` (`dangling` before the first poll, `unbound`, `unknown`) changes
+ *    nothing: it says nothing about the job, so it neither confirms nor invalidates the memory.
+ *  - `seen` now → remember the current state.
+ *  - Remembered state matches → the flag was lost to a reload; restore it.
+ *  - Anything else → the session moved on since the user looked; forget, so the next ending or
+ *    question is news again.
+ */
+export function reconcileViewed(
+  viewed: DerivedState | undefined,
+  current: DerivedState,
+  seen: boolean,
+): { viewed: DerivedState | undefined; restore: boolean } {
+  if (!isInformed(current)) {
+    return { viewed, restore: false };
+  }
+  if (seen) {
+    return { viewed: current, restore: false };
+  }
+  if (viewed === current) {
+    return { viewed, restore: true };
+  }
+  return { viewed: undefined, restore: false };
+}
+
 /** Counts per kind, for the summary line. Keys are stable so the caller can pick wording. */
 export function countKinds<T>(batch: readonly Announcement<T>[]): Record<Announceable, number> {
   const counts: Record<Announceable, number> = { 'needs-input': 0, done: 0, failed: 0 };

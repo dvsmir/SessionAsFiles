@@ -2,7 +2,7 @@
   "name": "session-files",
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "publisher": "session-files",
   "private": true,

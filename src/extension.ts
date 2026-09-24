@@ -26,7 +26,7 @@ import { SessionEditorProvider } from './editor/sessionEditorProvider';
 import { StatusPoller } from './poll/statusPoller';
 import { SessionFileStore } from './store/sessionFileStore';
 import { SessionDecorationProvider } from './ui/decorations';
-import { TransitionNotifier } from './ui/notifications';
+import { AttentionTracker } from './ui/attention';
 import { SessionStatusBar } from './ui/statusBar';
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -68,7 +68,7 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
   const dispatcher = new Dispatcher(log, cli, store, registry, context);
   const lifecycle = new Lifecycle(log, cli, store, registry, attachments, dispatcher, tier2, context);
   const decorations = new SessionDecorationProvider(registry);
-  const notifier = new TransitionNotifier(log, registry, attachments, context);
+  const attention = new AttentionTracker(log, registry, attachments, context);
   const statusBar = new SessionStatusBar(registry);
   const poller = new StatusPoller(log, cli, registry, tier2, attachments);
   const fileOps = new FileOperations(log, cli, registry, attachments, dispatcher, poller);
@@ -77,7 +77,7 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
     registry,
     attachments,
     decorations,
-    notifier,
+    attention,
     statusBar,
     poller,
     fileOps,

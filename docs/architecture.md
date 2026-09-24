@@ -240,6 +240,16 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
   up questions only. The decision is two pure predicates plus a rollup (`badgesFile`, `badgesFolder`,
   `rollup`), unit tested without an extension host. A settings change repaints every decorated URI
   directly, since the poll that follows only fires for changed states (R-410).
+- **Seen is a registry fact** (R-307). `SessionEntry.seen` says the user has looked at the session in
+  its current state; `applyRows` resets it on every state change and `markSeen(uri)` sets it and fires.
+  `ui/attention.ts` is the only writer: it marks the active attachment's session seen on
+  `onDidChangeActiveTerminal` and on window focus, treats a state change on the active terminal as
+  seen immediately, and the peek-logs command marks seen too. Persistence is the state the file was
+  in when looked at (`workspaceState`), reconciled per change by the pure `reconcileViewed` — a match
+  after a reload restores the flag, a different informed state forgets it, an uninformed state
+  (`dangling` before the first poll) leaves it alone. Consumers read `seen` through `effectiveAttention`:
+  a seen question or ending renders as `none` at `progress`/`attention`, the dot is untouched, and
+  `level: all` ignores it.
 - **The status bar is the tab's stand-in** (R-320, R-122). `core/summary.ts` turns the states into
   `$(sparkle) 3 · $(sync~spin) 2 · 1!`; `ui/statusBar.ts` renders it and takes the warning background
   only while something needs input. Click → `sessionFiles.showSessions`, a quick pick most urgent first.

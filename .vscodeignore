@@ -5,8 +5,11 @@
 .sandbox/**
 .spikes/**
 .claude/**
+.idea/**
 .git*
 docs/**
+# The repo's own session file(s) are local state, not part of the extension.
+**/*.session
 out/**
 src/**
 node_modules/**
