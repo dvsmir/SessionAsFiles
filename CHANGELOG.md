@@ -6,6 +6,15 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+### Added
+
+- **Restart Session in the context menus**: right-click a `.session` file in the Explorer, or the
+  attached terminal's tab. It respawns the process with the same id and conversation so it re-reads
+  your Claude settings files. The confirmation dialog states what is not re-read: environment
+  variables, which a background session inherits from the supervisor as they were when the supervisor
+  started. It also warns when the session is mid-turn. An open viewer is detached first and
+  re-attached afterwards.
+
 ## [0.2.0] — 2026-09-23
 
 Internal, unpublished. The indicator redesign: weak for progress, loud for a request, quiet again

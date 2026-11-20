@@ -104,6 +104,7 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Notification when a session asks | a toast with Attach · Peek · Mute; never on a reload, never while you are looking at that terminal; bursts collapse into one summary |
 | Status bar | `$(sparkle) 3 · $(sync~spin) 2 · 1!` — tracked, working, waiting for you. Click for a pick, most urgent first |
 | Stop / restart / delete | `Session: Stop`, `Session: Restart`, `Session: Delete Session` |
+| Restart from the tree or the tab | right-click a `.session` file, or the attached terminal's tab. The process respawns with the same id and conversation and re-reads your Claude settings files. It does **not** get new environment variables — those come from the supervisor, fixed when it started — and the dialog says so. An open viewer is detached and re-attached around it |
 | Rename or move the file | the id goes with it; the job stays where it started, and the tooltip says where |
 | Delete the file from the Explorer | asks what to do with the job — `sessionFiles.stopOnDelete` decides |
 | Peek at the raw job log | `Session: Peek Logs` (one CLI call per use — it is not cheap) |

@@ -46,8 +46,12 @@ export function withProgress<T>(
   );
 }
 
-export async function confirmDestructive(message: string, confirmLabel: string): Promise<boolean> {
-  const choice = await vscode.window.showWarningMessage(message, { modal: true }, confirmLabel);
+export async function confirmDestructive(
+  message: string,
+  confirmLabel: string,
+  detail?: string,
+): Promise<boolean> {
+  const choice = await vscode.window.showWarningMessage(message, { modal: true, detail }, confirmLabel);
   return choice === confirmLabel;
 }
 

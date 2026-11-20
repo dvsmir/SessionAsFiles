@@ -130,9 +130,42 @@ export class Lifecycle {
     await this.registry.refresh(entry.uri);
   }
 
-  /** `respawn` keeps the id, so the file needs no rewrite — that is why restart is not "stop + new". */
+  /**
+   * `respawn` keeps the id, so the file needs no rewrite — that is why restart is not "stop + new".
+   *
+   * What a restart re-reads is the reason people reach for it, so the dialog says it plainly: the
+   * worker process starts again and reads the settings files afresh, but its *environment* is the
+   * supervisor's, frozen when the supervisor started (R-503, R-702) — a changed env var needs the
+   * supervisor to go idle and self-exit, which this command does not do.
+   *
+   * An attached viewer is detached first and re-attached afterwards. What `respawn` does to a live
+   * attach client has not been observed; detach → respawn → attach uses only verified mechanics
+   * (S-3, S-5).
+   */
   async restart(entry: SessionEntry): Promise<void> {
     const id = this.requireId(entry);
+
+    const busy = entry.derived.state === 'working' || entry.derived.state === 'needs-input';
+    const message = busy
+      ? vscode.l10n.t(
+          'Restart session "{0}"? It is {1} — the current turn is interrupted.',
+          entry.label,
+          stateLabel(entry.derived.state),
+        )
+      : vscode.l10n.t('Restart session "{0}"?', entry.label);
+    const detail = vscode.l10n.t(
+      'The session process starts again with the same id and conversation, and re-reads your Claude settings (settings files, CLAUDE.md, MCP configuration). Environment variables are not re-read: a background session inherits the supervisor\'s environment, which is fixed when the supervisor starts.',
+    );
+    if (!(await confirmDestructive(message, vscode.l10n.t('Restart'), detail))) {
+      return;
+    }
+
+    const wasAttached = this.attachments.attachmentForJob(id) !== undefined;
+    if (wasAttached) {
+      const outcome = await this.attachments.detach(id);
+      this.log.debug(`restart ${id}: viewer ${outcome} before respawn`);
+    }
+
     const result = await withProgress(vscode.l10n.t('Restarting {0}…', entry.label), () =>
       this.cli.respawn(id),
     );
@@ -144,6 +177,11 @@ export class Lifecycle {
       );
     }
     await this.registry.refresh(entry.uri);
+    this.log.info(`restarted ${entry.label} (${id})${wasAttached ? ', re-attaching' : ''}`);
+
+    if (wasAttached) {
+      await this.open(entry.uri);
+    }
   }
 
   /** R-402: an explicit, user-initiated read. ~800 ms per call, so it is never on a timer. */

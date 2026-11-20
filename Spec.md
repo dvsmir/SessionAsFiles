@@ -531,7 +531,7 @@ The requirement the whole idea rests on, stated exhaustively.
 | Attach | `claude attach <id>` | R-120 |
 | Peek logs | `claude logs <id>` | Read-only, verified non-disruptive to an attached client ✅ (S-1). No flags: it returns the whole PTY buffer as raw ANSI (~295 KB seen, growing ≈24 KB/min even while idle), so the extension tails and strips it itself. Costs ~770 ms per invocation — an explicit user action only, **never** the polling path (R-311). A job whose logs have aged out answers *"job not found"* ⚠️ **time-dependent, window UNDETERMINED** (2–11 min, S-7) — surfaced as an explanation, not an error, and **MUST NOT** be read as "the job is gone" when the row still exists |
 | Stop | `claude stop <id>` | R-133; conversation kept 📄 |
-| Restart | `claude respawn <id>` | ✅ **Identity-preserving** (S-5): returns the **same short id**, keeps `sessionId`, `createdAt`, `name`, `intent` and every recorded flag, and *continues the same transcript*. So Restart is a plain `respawn` — **never** `rm` + re-dispatch, which would break the binding (S-4). No file write is needed |
+| Restart | `claude respawn <id>` | ✅ **Identity-preserving** (S-5): returns the **same short id**, keeps `sessionId`, `createdAt`, `name`, `intent` and every recorded flag, and *continues the same transcript*. So Restart is a plain `respawn` — **never** `rm` + re-dispatch, which would break the binding (S-4). No file write is needed. **Surfaces:** Explorer context of a `.session` file, the attached tab's context menu, palette (tree row in M2). **Always confirmed** (modal), and the dialog states what is and is not re-read: the worker process starts afresh and reads the settings files again; its **environment is the supervisor's, frozen at supervisor start** (R-503, R-702), so a changed env var is *not* picked up — that needs the supervisor to go idle and self-exit (R-511). The dialog also warns when the session is working or at a question, since the current turn is interrupted. **An attached viewer is detached first and re-attached afterwards:** what `respawn` does to a live attach client is ⚠️ **UNDETERMINED** (no spike drove one), and detach → respawn → attach uses only verified mechanics (S-3, S-5) |
 | Delete session | `claude rm <id>` | Destructive: removes the job **and its worktree** 📄. Modal confirm naming file and job; offers to delete the file too |
 | Recover | — | R-150 |
 
@@ -808,7 +808,8 @@ Every failure has a code, a message, a primary action, and defined degraded beha
   dispatch fails or a job lands in `failed` while an attached session in the same cwd works, the error
   **MUST** say so and offer the remedy: let the supervisor go idle so it self-exits (R-511), or restart
   it, then re-dispatch. The output channel (R-501) records the env the extension passed and the fact that
-  it may not be the one in force.
+  it may not be the one in force. The Restart dialog (§5.7) says the same thing *before* the user acts,
+  because "restart it so it picks up my new environment" is the natural expectation and the wrong one.
 - R-511 `claude daemon status` → `not running` with no expected jobs is **normal** ✅ (the supervisor
   self-exits when idle) and **MUST NOT** produce a warning.
 
@@ -824,7 +825,7 @@ Every failure has a code, a message, a primary action, and defined degraded beha
 | `sessionFiles.detach` | Detach (leave running) | Tab context, palette (when attached) |
 | `sessionFiles.peekLogs` | Peek Session Output | Tree row, tab context |
 | `sessionFiles.stop` | Stop Session | Tree row, palette |
-| `sessionFiles.restart` | Restart Session | Tree row |
+| `sessionFiles.restart` | Restart Session | Explorer file context, tab context, palette; tree row (M2) |
 | `sessionFiles.deleteSession` | Delete Session… | Tree row |
 | `sessionFiles.recover` | Recover Session… | Tree row (dangling only) |
 | `sessionFiles.importOrphan` | Import Session to File… | Tree row (orphan only) |

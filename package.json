@@ -148,6 +148,11 @@
           "command": "sessionFiles.editFile",
           "when": "resourceExtname == .session",
           "group": "navigation@50"
+        },
+        {
+          "command": "sessionFiles.restart",
+          "when": "resourceExtname == .session && !sessionFiles.untrusted",
+          "group": "navigation@51"
         }
       ],
       "terminal/context": [
@@ -155,6 +160,11 @@
           "command": "sessionFiles.detach",
           "when": "sessionFiles.hasAttachments",
           "group": "navigation@50"
+        },
+        {
+          "command": "sessionFiles.restart",
+          "when": "sessionFiles.hasAttachments",
+          "group": "navigation@51"
         }
       ],
       "commandPalette": [
