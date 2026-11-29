@@ -14,6 +14,7 @@ import * as vscode from 'vscode';
 import { config } from '../config';
 import { SessionError } from '../errors';
 import { sanitiseJobName } from '../core/names';
+import { respawnKeepingViewer } from '../core/restart';
 import { findRowById, type AgentRow } from '../core/rows';
 import type { ClaudeCli } from '../claude/cli';
 import { describe, type Logger } from '../log';
@@ -142,10 +143,9 @@ export class Lifecycle {
    * attach client has not been observed; detach → respawn → attach uses only verified mechanics
    * (S-3, S-5).
    *
-   * A failed respawn re-attaches too: a refused respawn usually leaves the job exactly as it was, and
-   * the viewer the user had open should not vanish because of it. The one exception is a job the
-   * listing no longer has — attaching to it would only fail again — and then the error says so and
-   * points at Recover (R-151).
+   * A failed respawn re-attaches too, unless the listing no longer has the job; then the error says
+   * so and points at Recover (R-151). The sequence lives in `respawnKeepingViewer` (core/restart),
+   * where the unit suite drives it; this method supplies the I/O and turns the outcome into errors.
    */
   async restart(entry: SessionEntry): Promise<void> {
     const id = this.requireId(entry);
@@ -165,37 +165,43 @@ export class Lifecycle {
       return;
     }
 
-    const wasAttached = this.attachments.attachmentForJob(id) !== undefined;
-    if (wasAttached) {
-      const outcome = await this.attachments.detach(id);
-      this.log.debug(`restart ${id}: viewer ${outcome} before respawn`);
+    const outcome = await respawnKeepingViewer({
+      isAttached: () => this.attachments.attachmentForJob(id) !== undefined,
+      detach: async () => {
+        const detached = await this.attachments.detach(id);
+        this.log.debug(`restart ${id}: viewer ${detached} before respawn`);
+      },
+      respawn: () => withProgress(vscode.l10n.t('Restarting {0}…', entry.label), () => this.cli.respawn(id)),
+      refresh: async () => {
+        await this.registry.refresh(entry.uri);
+        this.log.info(`restarted ${entry.label} (${id})`);
+      },
+      stillListed: () => this.stillListed(id),
+      reattach: () => this.open(entry.uri),
+    });
+    if (outcome.kind === 'restarted') {
+      return;
     }
 
-    const result = await withProgress(vscode.l10n.t('Restarting {0}…', entry.label), () =>
-      this.cli.respawn(id),
-    );
-    if (result.code !== 0) {
-      const detail = `${result.stderr || result.stdout}`.trim();
-      if (wasAttached) {
-        if ((await this.stillListed(id)) === false) {
-          throw new SessionError(
-            'JOB_MISSING',
-            vscode.l10n.t(
-              'Claude Code could not restart this session, and it no longer lists it. Recover Session can bind the file to another session or start a new one.',
-            ),
-            detail,
-          );
-        }
-        await this.reattachAfterFailure(entry, id);
-      }
-      throw new SessionError('JOB_MISSING', vscode.l10n.t('Claude Code could not restart this session.'), detail);
+    switch (outcome.viewer) {
+      case 'job-gone':
+        throw new SessionError(
+          'JOB_MISSING',
+          vscode.l10n.t(
+            'Claude Code could not restart this session, and it no longer lists it. Recover Session can bind the file to another session or start a new one.',
+          ),
+          outcome.detail,
+        );
+      case 'reattached':
+        this.log.info(`restart of ${entry.label} (${id}) failed; viewer re-attached`);
+        break;
+      case 'reattach-failed':
+        this.log.warn(`restart ${id}: could not re-attach after a failed respawn: ${describe(outcome.reattachError)}`);
+        break;
+      case 'none':
+        break;
     }
-    await this.registry.refresh(entry.uri);
-    this.log.info(`restarted ${entry.label} (${id})${wasAttached ? ', re-attaching' : ''}`);
-
-    if (wasAttached) {
-      await this.open(entry.uri);
-    }
+    throw new SessionError('JOB_MISSING', vscode.l10n.t('Claude Code could not restart this session.'), outcome.detail);
   }
 
   /**
@@ -208,16 +214,6 @@ export class Lifecycle {
     } catch (error) {
       this.log.warn(`restart ${id}: could not read the listing after a failed respawn: ${describe(error)}`);
       return undefined;
-    }
-  }
-
-  /** Best effort: the respawn failure is what gets reported, not a second error on top of it. */
-  private async reattachAfterFailure(entry: SessionEntry, id: string): Promise<void> {
-    try {
-      await this.open(entry.uri);
-      this.log.info(`restart of ${entry.label} (${id}) failed; viewer re-attached`);
-    } catch (error) {
-      this.log.warn(`restart ${id}: could not re-attach after a failed respawn: ${describe(error)}`);
     }
   }
 
