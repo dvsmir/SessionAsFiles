@@ -13,7 +13,8 @@ All notable changes to this extension are documented here, per
   your Claude settings files. The confirmation dialog states what is not re-read: environment
   variables, which a background session inherits from the supervisor as they were when the supervisor
   started. It also warns when the session is mid-turn. An open viewer is detached first and
-  re-attached afterwards.
+  re-attached afterwards, also when the restart fails. If the session is gone after a failed restart,
+  the error says so and points to Recover Session.
 
 ## [0.2.0] — 2026-09-23
 

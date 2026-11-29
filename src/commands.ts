@@ -101,8 +101,12 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
     register('sessionFiles.restart', async (arg) => {
       const entry = await resolveTarget(deps, arg);
       if (entry) {
-        await lifecycle.restart(entry);
-        poller.trigger('restart');
+        try {
+          await lifecycle.restart(entry);
+        } finally {
+          // Also after a failure: a respawn that lost the job should show on the file as dangling.
+          poller.trigger('restart');
+        }
       }
     }),
 

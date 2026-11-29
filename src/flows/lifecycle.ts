@@ -14,9 +14,9 @@ import * as vscode from 'vscode';
 import { config } from '../config';
 import { SessionError } from '../errors';
 import { sanitiseJobName } from '../core/names';
-import type { AgentRow } from '../core/rows';
+import { findRowById, type AgentRow } from '../core/rows';
 import type { ClaudeCli } from '../claude/cli';
-import type { Logger } from '../log';
+import { describe, type Logger } from '../log';
 import type { SessionEntry, SessionRegistry } from '../model/registry';
 import type { Tier2 } from '../model/tier2';
 import type { SessionFileStore } from '../store/sessionFileStore';
@@ -141,6 +141,11 @@ export class Lifecycle {
    * An attached viewer is detached first and re-attached afterwards. What `respawn` does to a live
    * attach client has not been observed; detach → respawn → attach uses only verified mechanics
    * (S-3, S-5).
+   *
+   * A failed respawn re-attaches too: a refused respawn usually leaves the job exactly as it was, and
+   * the viewer the user had open should not vanish because of it. The one exception is a job the
+   * listing no longer has — attaching to it would only fail again — and then the error says so and
+   * points at Recover (R-151).
    */
   async restart(entry: SessionEntry): Promise<void> {
     const id = this.requireId(entry);
@@ -170,17 +175,49 @@ export class Lifecycle {
       this.cli.respawn(id),
     );
     if (result.code !== 0) {
-      throw new SessionError(
-        'JOB_MISSING',
-        vscode.l10n.t('Claude Code could not restart this session.'),
-        `${result.stderr || result.stdout}`.trim(),
-      );
+      const detail = `${result.stderr || result.stdout}`.trim();
+      if (wasAttached) {
+        if ((await this.stillListed(id)) === false) {
+          throw new SessionError(
+            'JOB_MISSING',
+            vscode.l10n.t(
+              'Claude Code could not restart this session, and it no longer lists it. Recover Session can bind the file to another session or start a new one.',
+            ),
+            detail,
+          );
+        }
+        await this.reattachAfterFailure(entry, id);
+      }
+      throw new SessionError('JOB_MISSING', vscode.l10n.t('Claude Code could not restart this session.'), detail);
     }
     await this.registry.refresh(entry.uri);
     this.log.info(`restarted ${entry.label} (${id})${wasAttached ? ', re-attaching' : ''}`);
 
     if (wasAttached) {
       await this.open(entry.uri);
+    }
+  }
+
+  /**
+   * Is the job still in the supervisor's listing? `undefined` when the listing itself failed: that is
+   * not evidence the job is gone (R-502), so the caller treats it as still there.
+   */
+  private async stillListed(id: string): Promise<boolean | undefined> {
+    try {
+      return findRowById(await this.cli.agents(), id) !== undefined;
+    } catch (error) {
+      this.log.warn(`restart ${id}: could not read the listing after a failed respawn: ${describe(error)}`);
+      return undefined;
+    }
+  }
+
+  /** Best effort: the respawn failure is what gets reported, not a second error on top of it. */
+  private async reattachAfterFailure(entry: SessionEntry, id: string): Promise<void> {
+    try {
+      await this.open(entry.uri);
+      this.log.info(`restart of ${entry.label} (${id}) failed; viewer re-attached`);
+    } catch (error) {
+      this.log.warn(`restart ${id}: could not re-attach after a failed respawn: ${describe(error)}`);
     }
   }
 
