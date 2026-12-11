@@ -26,12 +26,15 @@ export async function claude(): Promise<ResolvedCli> {
   return resolved;
 }
 
-/** Argv-only, no shell — the same discipline the extension itself is held to (R-610). */
-export async function run(args: readonly string[], timeoutMs = 30_000): Promise<RunResult> {
+/**
+ * Argv-only, no shell — the same discipline the extension itself is held to (R-610). Runs in the
+ * workspace root unless `cwd` says otherwise.
+ */
+export async function run(args: readonly string[], timeoutMs = 30_000, cwd?: string): Promise<RunResult> {
   const cli = await claude();
   return await new Promise<RunResult>((resolve, reject) => {
     const child = spawn(cli.executable, [...cli.prefixArgs, ...args], {
-      cwd: workspaceRoot(),
+      cwd: cwd ?? workspaceRoot(),
       shell: false,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -53,6 +56,22 @@ export async function run(args: readonly string[], timeoutMs = 30_000): Promise<
       resolve({ code, stdout, stderr });
     });
   });
+}
+
+/**
+ * Teardown for jobs a suite started: stop, then remove, so a run leaves no rows behind in
+ * `claude agents --all`. Best-effort throughout: every test job is time-bounded anyway.
+ */
+export async function removeJobs(ids: readonly string[]): Promise<void> {
+  for (const id of ids) {
+    for (const verb of ['stop', 'rm']) {
+      try {
+        await run([verb, id]);
+      } catch {
+        // Keep going: the next job still deserves its cleanup.
+      }
+    }
+  }
 }
 
 export async function rows(): Promise<AgentRow[]> {

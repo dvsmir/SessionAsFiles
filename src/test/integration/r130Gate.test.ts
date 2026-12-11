@@ -16,7 +16,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { findDispatchedRow, findRowById } from '../../core/rows';
-import { claude, EXTENSION_ID, rows, run, terminalTab, waitFor, workspaceRoot } from './support';
+import { claude, EXTENSION_ID, removeJobs, rows, run, terminalTab, waitFor, workspaceRoot } from './support';
 
 /** Bounded on purpose: if teardown never runs, the job still ends on its own. */
 const TICKS = 180;
@@ -44,13 +44,7 @@ suite('R-130: a closed tab must not stop the job', () => {
 
   suiteTeardown(async function () {
     this.timeout(60_000);
-    for (const id of dispatched) {
-      try {
-        await run(['stop', id]);
-      } catch {
-        // Teardown is best-effort: the job is time-bounded anyway.
-      }
-    }
+    await removeJobs(dispatched);
   });
 
   test('the job keeps working after its tab is closed', async function () {
@@ -63,7 +57,8 @@ suite('R-130: a closed tab must not stop the job', () => {
     const bashPath = logPath.replace(/\\/g, '/');
     const command = `i=0; while [ $i -lt ${TICKS} ]; do echo tick >> '${bashPath}'; sleep 1; i=$((i+1)); done`;
 
-    // `--bg` always exits 0, so the exit code proves nothing; the row is the evidence (S-10).
+    // A zero exit proves nothing; the row is the evidence (S-10). A non-zero one is a refusal such as
+    // Claude Code's folder trust, which the runner's pre-flight check rules out before this point.
     const dispatchTime = Date.now();
     const result = await run(['--bg', '--name', name, '--exec', command]);
     assert.equal(result.code, 0, `dispatch failed: ${result.stderr.trim()}`);

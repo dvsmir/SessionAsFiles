@@ -157,6 +157,23 @@ deleting one under each `stopOnDelete` policy — because "the job quietly died"
 test can notice. All of it uses `--exec` shell jobs, which cost no tokens, and needs Git Bash on
 Windows (the CLI runs `--exec` strings through it).
 
+**One-time setup: Claude Code must trust the test folder.** The CLI refuses `--bg` in a folder whose
+trust prompt was never accepted. Each run gets a fresh folder under `%TEMP%\session-files-it`
+(`$TMPDIR/session-files-it` elsewhere), and trust carries down into it, so trust that parent once:
+
+```powershell
+cd "$env:TEMP\session-files-it"   # the runner creates it; or mkdir it first
+claude                            # accept the trust prompt, then /exit
+```
+
+The runner checks this before it downloads VS Code and prints the exact command if the folder is not
+trusted. To use another parent, set `SESSION_FILES_IT_ROOT` to a folder Claude Code already trusts that
+is not inside a git repository with an untrusted root.
+
+The suite also checks the CLI's side of [issue #1](https://github.com/dvsmir/SessionAsFiles/issues/1).
+A fresh `git init` folder must be refused with a message the extension recognises, so a reworded
+refusal fails a test, not a user.
+
 ## How it talks to Claude Code
 
 Only through documented commands plus `claude agents --json` — no daemon socket, no screen scraping,
