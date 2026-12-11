@@ -124,8 +124,10 @@ contract. Four properties of that poll are load-bearing and each was a real bug 
 - The full conversation UUID is right there as `sessionId` on every background row, and
   `id === sessionId.slice(0, 8)` (11/11). Nothing needs to be reconstructed from transcript filenames.
 
-`claude --bg` **always exits 0**, so `DISPATCH_FAILED` is *not* a non-zero exit: it is the resolved row
-reaching `state: failed`, or no row appearing at all.
+`claude --bg` **exits 0 even when the job fails**, so `DISPATCH_FAILED` is mostly *not* a non-zero exit:
+it is the resolved row reaching `state: failed`, or no row appearing at all. A non-zero exit is a
+foreground refusal before any job exists. It is final, so no row is polled for. Claude Code's folder trust is
+the one users meet, reported as `FOLDER_NOT_TRUSTED` (R-602).
 
 ---
 
@@ -342,7 +344,8 @@ into a notification body (R-500). Full user-facing wording lives in `troubleshoo
 | `CLI_TOO_OLD` | Capability probe | Open install docs | As above, naming the missing capability |
 | `AGENT_VIEW_DISABLED` | `settings.json` / env / policy 📄 | Open settings | Explain; offer a plain interactive terminal marked **not detach-safe** |
 | `SUPERVISOR_UNREACHABLE` | `daemon status` exit 1 **and** a job expected | Retry | Any dispatch restarts it; offer `daemon.log`. Not an error when no jobs exist (R-511) |
-| `DISPATCH_FAILED` | **Not** a non-zero exit — `claude --bg` always exits 0 ✅. Detected by the resolved row reaching `state: failed`, or by no row appearing at all | Retry | Verbatim output; **no binding written** |
+| `DISPATCH_FAILED` | Mostly **not** a non-zero exit — `claude --bg` exits 0 when the job fails ✅. Detected by the resolved row reaching `state: failed`, or by no row appearing at all; a non-zero exit other than trust also lands here | Retry | Verbatim output and the real command line in the placeholder; **no binding written** |
+| `FOLDER_NOT_TRUSTED` | `--bg` exit 1 with `Workspace not trusted …` on stderr ✅ (issue #1) | Open Claude Code in this folder | Interactive `claude` in the dispatch cwd shows the trust prompt; then Retry. **No binding written** (R-602) |
 | `SUPERVISOR_ENV_STALE` | Dispatch fails or the job lands `failed` while an attached session in the same cwd works | Restart the supervisor | Names the cause: a `--bg` worker inherits the daemon's environment frozen at daemon start, not ours ✅ (R-503) |
 | `RESOLVE_TIMEOUT` | No matching row in 60 s | Show Output | No binding; suggest `claude agents` |
 | `JOB_MISSING` | Binding absent from `--json --all` | Recover… | `?` badge, waits for the user (R-151) |

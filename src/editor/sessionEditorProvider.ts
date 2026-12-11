@@ -17,9 +17,17 @@ import { config } from '../config';
 import { isSessionError, SessionError } from '../errors';
 import { describe, type Logger } from '../log';
 import type { ClaudeCli } from '../claude/cli';
-import type { SessionRegistry } from '../model/registry';
+import type { SessionEntry, SessionRegistry } from '../model/registry';
 import type { AttachmentManager } from '../attach/attachmentManager';
 import type { Dispatcher } from '../flows/dispatch';
+import { openClaudeInFolder } from '../flows/folderTrust';
+import { reportError } from '../ui/notify';
+
+/** Per-panel state the webview's buttons act on. */
+type PanelState = {
+  /** Set while the panel shows FOLDER_NOT_TRUSTED: the folder its action opens Claude Code in. */
+  trustFolder?: string;
+};
 
 export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
   static readonly viewType = 'sessionFiles.session';
@@ -44,10 +52,15 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       command: '',
     });
 
+    const state: PanelState = {};
+
     panel.webview.onDidReceiveMessage((message: { type?: string }) => {
       switch (message?.type) {
         case 'retry':
-          void this.run(document, panel, token);
+          void this.run(document, panel, token, state);
+          return;
+        case 'trustFolder':
+          void this.openTrustPrompt(panel, state);
           return;
         case 'openAsText':
           panel.dispose();
@@ -59,16 +72,18 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       }
     });
 
-    await this.run(document, panel, token);
+    await this.run(document, panel, token, state);
   }
 
   private async run(
     document: vscode.TextDocument,
     panel: vscode.WebviewPanel,
     token: vscode.CancellationToken,
+    state: PanelState,
   ): Promise<void> {
     // The column is captured *before* anything async: the terminal must land where the tab is.
     const viewColumn = panel.viewColumn ?? vscode.ViewColumn.Active;
+    state.trustFolder = undefined;
 
     try {
       const entry = await this.registry.refresh(document.uri);
@@ -101,7 +116,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
         return;
       }
 
-      const preview = await this.previewCommand(entry.id);
+      const preview = await this.previewCommand(entry);
       this.update(panel, {
         status: entry.id
           ? vscode.l10n.t('Attaching to session {0}…', entry.id)
@@ -128,23 +143,64 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
         panel.dispose();
         return;
       }
-      const message = isSessionError(error) ? error.message : vscode.l10n.t('Could not open this session.');
       this.log.error(`open failed for ${document.uri.fsPath}`, error);
       if (isSessionError(error) && error.detail) {
         this.log.error(`  ${error.code}: ${error.detail}`);
       }
-      this.fail(panel, message, { showOpenAsText: true, detail: isSessionError(error) ? error.code : describe(error) });
+
+      if (!isSessionError(error)) {
+        this.fail(panel, vscode.l10n.t('Could not open this session.'), {
+          showOpenAsText: true,
+          detail: describe(error),
+        });
+        return;
+      }
+
+      // The command that actually ran, and what the CLI said about it (issue #1): the cause belongs
+      // on the screen the user is looking at, not only in the output channel.
+      const shared = {
+        showOpenAsText: true,
+        command: error.context.commandLine,
+        output: error.context.output,
+      };
+      if (error.code === 'FOLDER_NOT_TRUSTED' && error.context.cwd) {
+        state.trustFolder = error.context.cwd;
+        this.fail(panel, error.message, {
+          ...shared,
+          detail: vscode.l10n.t(
+            'Claude Code asks once per folder before it works there. Open Claude Code in this folder, accept the trust prompt, then select Try again.',
+          ),
+          action: { type: 'trustFolder', label: vscode.l10n.t('Open Claude Code in this folder') },
+        });
+        return;
+      }
+      this.fail(panel, error.message, { ...shared, detail: error.code });
     }
   }
 
-  private async previewCommand(jobId: string | undefined): Promise<string> {
+  /** FOLDER_NOT_TRUSTED's remedy: the interactive `claude` whose first run asks for trust. */
+  private async openTrustPrompt(panel: vscode.WebviewPanel, state: PanelState): Promise<void> {
+    if (!state.trustFolder) {
+      return;
+    }
     try {
-      if (jobId) {
-        const attach = await this.cli.attachCommand(jobId);
+      await openClaudeInFolder(this.cli, this.log, state.trustFolder);
+      void panel.webview.postMessage({
+        type: 'detail',
+        detail: vscode.l10n.t('Accept the trust prompt in the terminal, then select Try again.'),
+      });
+    } catch (error) {
+      await reportError(this.log, error, 'openClaudeInFolder');
+    }
+  }
+
+  private async previewCommand(entry: SessionEntry): Promise<string> {
+    try {
+      if (entry.id) {
+        const attach = await this.cli.attachCommand(entry.id);
         return renderCommand(attach.executable, attach.args);
       }
-      const cli = await this.cli.resolved();
-      return renderCommand(cli.found, ['--bg', '--name', '<file name>', '…']);
+      return await this.dispatcher.commandLineFor(entry);
     } catch {
       // Resolution failure is reported by the caller; the preview is not worth a second error.
       return '';
@@ -158,12 +214,25 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
   private fail(
     panel: vscode.WebviewPanel,
     message: string,
-    options: { showOpenAsText?: boolean; retryLabel?: string; detail?: string } = {},
+    options: {
+      showOpenAsText?: boolean;
+      retryLabel?: string;
+      detail?: string;
+      /** Replaces the previewed command; leaves it as is when undefined. */
+      command?: string;
+      /** The CLI's own words, shown verbatim. */
+      output?: string;
+      /** A primary action ahead of Try again, which then becomes secondary. */
+      action?: { type: 'trustFolder'; label: string };
+    } = {},
   ): void {
     void panel.webview.postMessage({
       type: 'error',
       message,
       detail: options.detail,
+      command: options.command,
+      output: options.output,
+      action: options.action,
       showOpenAsText: options.showOpenAsText ?? false,
       retryLabel: options.retryLabel ?? vscode.l10n.t('Try again'),
     });
@@ -192,7 +261,10 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
              color: var(--vscode-descriptionForeground); white-space: pre-wrap; word-break: break-all;
              border-left: 2px solid var(--vscode-panel-border); padding-left: .75rem; margin: 1rem 0; }
   .error { color: var(--vscode-errorForeground); }
-  .detail { color: var(--vscode-descriptionForeground); font-size: .85rem; }
+  .output { font-family: var(--vscode-editor-font-family); font-size: .85rem; white-space: pre-wrap;
+            word-break: break-word; border-left: 2px solid var(--vscode-errorForeground);
+            padding-left: .75rem; margin: 1rem 0; }
+  .detail { color: var(--vscode-descriptionForeground); font-size: .85rem; white-space: pre-wrap; }
   .actions { margin-top: 1.5rem; display: flex; gap: .5rem; }
   button { font-family: inherit; font-size: .9rem; padding: .35rem 1rem; border: none; cursor: pointer;
            color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
@@ -205,8 +277,10 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
 <div class="path">${escapeHtml(initial.title)}</div>
 <p class="status" id="status">${escapeHtml(initial.status)}</p>
 <div class="command" id="command" ${initial.command ? '' : 'hidden'}>${escapeHtml(initial.command)}</div>
+<div class="output" id="output" hidden></div>
 <p class="detail" id="detail" hidden></p>
 <div class="actions" id="actions" hidden>
+  <button id="action" hidden></button>
   <button id="retry"></button>
   <button id="openAsText" class="secondary" hidden>${escapeHtml(vscode.l10n.t('Open as text'))}</button>
   <button id="showOutput" class="secondary">${escapeHtml(vscode.l10n.t('Show log'))}</button>
@@ -215,14 +289,22 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
   const vscodeApi = acquireVsCodeApi();
   const status = document.getElementById('status');
   const command = document.getElementById('command');
+  const output = document.getElementById('output');
   const detail = document.getElementById('detail');
   const actions = document.getElementById('actions');
+  const action = document.getElementById('action');
   const retry = document.getElementById('retry');
   const openAsText = document.getElementById('openAsText');
+  let actionType = '';
   retry.addEventListener('click', () => {
     actions.hidden = true;
     status.className = 'status';
     vscodeApi.postMessage({ type: 'retry' });
+  });
+  action.addEventListener('click', () => {
+    if (actionType) {
+      vscodeApi.postMessage({ type: actionType });
+    }
   });
   openAsText.addEventListener('click', () => vscodeApi.postMessage({ type: 'openAsText' }));
   document.getElementById('showOutput').addEventListener('click', () => vscodeApi.postMessage({ type: 'showOutput' }));
@@ -231,18 +313,34 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
     if (message.type === 'status') {
       status.textContent = message.status;
       status.className = 'status';
+      output.hidden = true;
       detail.hidden = true;
       actions.hidden = true;
       command.textContent = message.command || '';
       command.hidden = !message.command;
       return;
     }
+    if (message.type === 'detail') {
+      detail.textContent = message.detail || '';
+      detail.hidden = !message.detail;
+      return;
+    }
     if (message.type === 'error') {
       status.textContent = message.message;
       status.className = 'status error';
+      if (message.command) {
+        command.textContent = message.command;
+        command.hidden = false;
+      }
+      output.textContent = message.output || '';
+      output.hidden = !message.output;
       detail.textContent = message.detail || '';
       detail.hidden = !message.detail;
+      actionType = message.action ? message.action.type : '';
+      action.textContent = message.action ? message.action.label : '';
+      action.hidden = !message.action;
       retry.textContent = message.retryLabel;
+      retry.className = message.action ? 'secondary' : '';
       openAsText.hidden = !message.showOpenAsText;
       actions.hidden = false;
     }

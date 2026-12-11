@@ -16,6 +16,19 @@ All notable changes to this extension are documented here, per
   re-attached afterwards, also when the restart fails. If the session is gone after a failed restart,
   the error says so and points to Recover Session.
 
+### Fixed
+
+- **A folder Claude Code has not trusted yet gets its own message** (#1). Before, opening a `.session`
+  file there showed a generic `DISPATCH_FAILED`, and the cause was only in the log. Now the editor
+  says *Claude Code does not trust \<folder\> yet*, shows what the CLI printed, and offers **Open
+  Claude Code in this folder**. That button starts an interactive `claude` in a terminal there. Accept
+  its trust prompt, then select Try again. A notification for the same error, for example after a
+  file is moved to a new folder, has the same button.
+- **The command line in the editor is the real one.** It used to show the template `--bg --name
+  "<file name>" …`, which looked as if the arguments were never filled in. It now shows the actual
+  name and flags, both while starting and on failure. Any start failure now shows the CLI's own
+  output in the editor, not only the error code.
+
 ## [0.2.0] — 2026-09-23
 
 Internal, unpublished. The indicator redesign: weak for progress, loud for a request, quiet again
