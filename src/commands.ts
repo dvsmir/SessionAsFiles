@@ -19,6 +19,7 @@ import type { AttachmentManager } from './attach/attachmentManager';
 import type { Dispatcher } from './flows/dispatch';
 import { openRemedyTerminal, RUN_REMEDY_COMMAND } from './flows/remedy';
 import { parseRemedy } from './core/remedy';
+import { assertCwdAllowed } from './model/cwd';
 import type { Lifecycle } from './flows/lifecycle';
 import type { StatusPoller } from './poll/statusPoller';
 import { reportError, withProgress } from './ui/notify';
@@ -52,13 +53,16 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
 
   return [
     // Internal (not in the manifest): a notification's remedy button (R-504). The argument is
-    // re-validated, because any caller can execute a command.
+    // re-validated, because any caller can execute a command — and its folder is held to the same
+    // rule as a dispatch's (R-105), since the trust fix opens an interactive `claude` there.
     register(RUN_REMEDY_COMMAND, async (arg) => {
       const remedy = parseRemedy(arg);
       if (!remedy) {
         throw new SessionError('CWD_INVALID', vscode.l10n.t('That fix cannot be run here.'), JSON.stringify(arg));
       }
-      await openRemedyTerminal(cli, log, remedy);
+      assertCwdAllowed(remedy.cwd, vscode.Uri.file(remedy.cwd));
+      // A notification does not re-attempt what failed, so the terminal says to try again.
+      await openRemedyTerminal(cli, log, remedy, { retriesByItself: false });
     }),
 
     register('sessionFiles.newInFolder', async (arg) => {

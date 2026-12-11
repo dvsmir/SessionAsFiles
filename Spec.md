@@ -815,7 +815,8 @@ Every failure has a code, a message, a primary action, and defined degraded beha
   the fix as the exact command line and the folder it runs in, with a *Run in terminal* button. A
   notification offers the same fix as a button. Fixes form a closed set whose argv is built by the
   extension, never taken from CLI output or file content (R-620). They run in a terminal on the
-  resolved native executable (R-610):
+  resolved native executable (R-610). A fix that arrives as a command argument is re-validated, and its
+  folder is held to the same rule as a dispatch's (R-105):
 
   | Error | Fix |
   | --- | --- |
@@ -827,7 +828,12 @@ Every failure has a code, a message, a primary action, and defined degraded beha
   the user to come back and retry. It re-attempts the dispatch every 2 s while it waits, for at most
   5 minutes. As soon as one succeeds it hands over to the session as usual and closes the helper
   terminal. It stops early if the helper terminal closes, the tab closes, or the user selects *Stop
-  waiting*; it then shows the error again with the fix still on offer.
+  waiting*; it then shows the error again with the fix still on offer. A tab runs one attempt at a time,
+  because two that both succeed would both attach to the same job and the second would evict the first.
+  So *Stop waiting* lets an attempt already under way finish before the error and its buttons return,
+  and an attempt that succeeds after its tab has closed leaves the file bound and attaches nothing.
+  Where nothing re-attempts the action (a notification's button), the terminal tells the user to try
+  again once the prompt is accepted.
 - R-511 `claude daemon status` → `not running` with no expected jobs is **normal** ✅ (the supervisor
   self-exits when idle) and **MUST NOT** produce a warning.
 

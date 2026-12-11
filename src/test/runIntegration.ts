@@ -45,11 +45,15 @@ async function main(): Promise<void> {
   const extensionDevelopmentPath = path.resolve(__dirname, '../../');
   const extensionTestsPath = path.resolve(__dirname, './integration/index');
   fs.mkdirSync(IT_ROOT, { recursive: true });
-  // The long, canonical form: it is compared against the `cwd` the CLI reports for each job.
-  const workspace = fs.realpathSync.native(fs.mkdtempSync(path.join(IT_ROOT, 'run-')));
+  // The long, canonical form of both. The run folder is compared against the `cwd` the CLI reports for
+  // each job, and the parent is the path the advice tells the developer to trust. On Windows
+  // `os.tmpdir()` is often an 8.3 short path (`C:\Users\FIRSTN~1\…`), and trust granted under one
+  // spelling of a folder is not sure to cover the other, so both spellings here are the long one.
+  const root = fs.realpathSync.native(IT_ROOT);
+  const workspace = fs.realpathSync.native(fs.mkdtempSync(path.join(root, 'run-')));
 
   try {
-    await assertClaudeTrusts(workspace);
+    await assertClaudeTrusts(workspace, root);
     await runTests({
       extensionDevelopmentPath,
       extensionTestsPath,
@@ -73,7 +77,7 @@ async function main(): Promise<void> {
  * The only reliable trust check is the real one: start a zero-cost `--exec` job in the run's folder
  * (cli-contract §3), then remove it so probes do not pile up in `claude agents`.
  */
-async function assertClaudeTrusts(workspace: string): Promise<void> {
+async function assertClaudeTrusts(workspace: string, root: string): Promise<void> {
   const cli = await resolveClaude(undefined, {}, runnerLog);
   const name = `it-preflight-${Date.now().toString(36)}`;
   const dispatchTime = Date.now();
@@ -82,7 +86,7 @@ async function assertClaudeTrusts(workspace: string): Promise<void> {
   if (result.code !== 0) {
     const failure = classifyDispatchExit(result);
     if (failure.kind === 'folderNotTrusted') {
-      throw new PreflightError(untrustedAdvice());
+      throw new PreflightError(untrustedAdvice(root));
     }
     throw new PreflightError(
       `claude --bg failed in the integration-test folder (exit ${result.code}):\n${failure.output || '(no output)'}`,
@@ -115,13 +119,13 @@ function probeRow(
   }
 }
 
-function untrustedAdvice(): string {
+function untrustedAdvice(root: string): string {
   return [
     'Claude Code does not trust the integration-test folder, so every test that starts a job would fail.',
     '',
     'Trust its parent once. Each run is a new folder inside it and inherits the trust:',
     '',
-    `    cd "${IT_ROOT}"`,
+    `    cd "${root}"`,
     '    claude',
     '',
     'Accept the trust prompt, exit Claude Code (/exit), and run the tests again.',
