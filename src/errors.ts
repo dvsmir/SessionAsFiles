@@ -8,7 +8,10 @@
  */
 
 export type ErrorCode =
+  /** VS Code's restricted mode. Not to be confused with `FOLDER_NOT_TRUSTED`. */
   | 'UNTRUSTED_WORKSPACE'
+  /** Claude Code's own trust: `claude` has never been run in the folder and refuses `--bg` there. */
+  | 'FOLDER_NOT_TRUSTED'
   | 'CLI_NOT_FOUND'
   | 'CLI_TOO_OLD'
   | 'AGENT_VIEW_DISABLED'
@@ -25,16 +28,31 @@ export type ErrorCode =
   | 'CWD_INVALID'
   | 'CANCELLED';
 
+/** What a failure surface needs beyond the sentence: the editor placeholder shows these, a notification does not. */
+export type SessionErrorContext = {
+  /** The command line that actually ran, as `renderCommand` prints it (R-118). */
+  commandLine?: string;
+  /**
+   * What the CLI said, bounded and redacted. Shown verbatim in the editor placeholder (spec §5.11:
+   * "verbatim output + Retry"), never in a notification body (R-500).
+   */
+  output?: string;
+  /** The folder the failure is about, for actions that act on it. */
+  cwd?: string;
+};
+
 export class SessionError extends Error {
   readonly code: ErrorCode;
   /** Goes to the output channel, never into a notification body (R-500). */
   readonly detail?: string;
+  readonly context: SessionErrorContext;
 
-  constructor(code: ErrorCode, message: string, detail?: string) {
+  constructor(code: ErrorCode, message: string, detail?: string, context: SessionErrorContext = {}) {
     super(message);
     this.name = 'SessionError';
     this.code = code;
     this.detail = detail;
+    this.context = context;
   }
 }
 

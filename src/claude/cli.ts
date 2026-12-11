@@ -6,8 +6,10 @@
  *  - `agents --json --all` costs ~430 ms of which ~693 ms is process startup, so there is exactly one
  *    listing call and every row question is answered from its result. Per-row subprocesses are
  *    forbidden (R-803).
- *  - `--bg` **always exits 0**, even when the job fails to start. Dispatch therefore returns a
- *    timestamp to resolve against, not a success flag (R-113, S-10).
+ *  - `--bg` exits 0 even when the job fails to start, because that failure happens in the detached
+ *    worker. Dispatch therefore returns a timestamp to resolve against, not a success flag (R-113,
+ *    S-10). The exception is a check that runs in the foreground before the hand-off — Claude Code's
+ *    folder trust exits 1 — so a non-zero exit is a definite failure and a zero one proves nothing.
  */
 
 import { spawn } from 'child_process';
@@ -175,6 +177,15 @@ export class ClaudeCli {
       commandLine: renderCommand(cli.found, buildDispatchArgs(name, defaults)),
       result,
     };
+  }
+
+  /**
+   * The command line {@link dispatch} will run for these inputs, rendered the same way — so the
+   * placeholder previews the real name and flags, not a template (R-118).
+   */
+  async dispatchCommandLine(name: string, defaults: DispatchDefaults): Promise<string> {
+    const cli = await this.resolved();
+    return renderCommand(cli.found, buildDispatchArgs(name, defaults));
   }
 
   stop(jobId: string): Promise<RunResult> {

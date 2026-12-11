@@ -105,11 +105,24 @@ settings or are derived from the file's *location* and *name*.
 not** (`--effort ultra` was accepted and ran). Unknown flags do hard-fail (`unknown option '…'`), which
 is what distinguishes a real-but-hidden flag from a typo.
 
-**`claude --bg` always exits 0** ✅ (S-5) — even with an invalid `--model`, because the failure occurs in
-the detached child ("exit 1 before init"). **The dispatch exit code is not a success signal**; success is
-determined only by the resolved row (§4 binding) and its `state`. Useful corollary: dispatching with a
-deliberately invalid `--model` writes a full `state.json` while failing before any API call, which is how
-S-5 captured `respawnFlags` at zero token cost.
+**`claude --bg` exits 0 when the job fails to start** ✅ (S-5) — even with an invalid `--model`, because
+the failure occurs in the detached child ("exit 1 before init"). **The dispatch exit code is not a success
+signal**; success is determined only by the resolved row (§4 binding) and its `state`. Useful corollary:
+dispatching with a deliberately invalid `--model` writes a full `state.json` while failing before any API
+call, which is how S-5 captured `respawnFlags` at zero token cost.
+
+**The exception is a foreground refusal, and it is a definite failure.** In a folder where Claude Code's
+trust prompt has never been accepted — a fresh `git init` subfolder is the common case — `--bg` exits
+**1** before any job exists, with one line on stderr ✅ (2.1.345, issue #1):
+
+```
+Workspace not trusted. Run `claude` in <folder> once and accept the trust prompt, then retry.
+```
+
+This is Claude Code's own per-folder trust, independent of VS Code's workspace trust. The only supported
+way to grant it is to run an interactive `claude` in the folder and accept the prompt. So: a zero exit
+proves nothing, and a non-zero exit is reported with the CLI's own words (`FOLDER_NOT_TRUSTED`,
+`DISPATCH_FAILED`).
 
 Dropped along with the file fields: `--allowed-tools` / `--disallowed-tools` / `--mcp-config` and any
 spawn-`env` injection. Per-session equivalents are set inside the session itself (`/permissions`,
@@ -155,7 +168,8 @@ binding (§4.4 of the spec) and points at the recovery mechanism.
 
 1. Record `dispatchTime` as a **number** (`Date.now()`).
 2. Run `claude --bg …`; try to parse `backgrounded · <id> · <name>` — fast path only. Note it **exits 0
-   even on failure**, so the exit code proves nothing.
+   even when the job fails**, so a zero exit proves nothing; a non-zero exit is a foreground refusal
+   (folder trust, §3) and ends the procedure here.
 3. Poll `claude agents --json --all` (≤ 60 s, backing off 250 ms → 2 s) for a row where
    `kind === 'background'` ∧ `cwd` matches ∧ `name` matches ∧ `startedAt >= dispatchTime` (number vs
    number — see §5's hazards), newest first. Treat `pid` and `status` as absent: on this first poll they

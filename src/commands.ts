@@ -17,6 +17,7 @@ import type { ClaudeCli } from './claude/cli';
 import type { SessionEntry, SessionRegistry } from './model/registry';
 import type { AttachmentManager } from './attach/attachmentManager';
 import type { Dispatcher } from './flows/dispatch';
+import { OPEN_CLAUDE_IN_FOLDER_COMMAND, openClaudeInFolder } from './flows/folderTrust';
 import type { Lifecycle } from './flows/lifecycle';
 import type { StatusPoller } from './poll/statusPoller';
 import { reportError, withProgress } from './ui/notify';
@@ -49,6 +50,11 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
     });
 
   return [
+    // Internal (not in the manifest): the action on a FOLDER_NOT_TRUSTED notification.
+    register(OPEN_CLAUDE_IN_FOLDER_COMMAND, async (cwd) => {
+      await openClaudeInFolder(cli, log, cwd);
+    }),
+
     register('sessionFiles.newInFolder', async (arg) => {
       const folder = await folderFrom(arg);
       if (folder) {

@@ -6,8 +6,10 @@
  * matching (kind, cwd, name, startedAt ≥ dispatch time) against the agent listing. Two consequences
  * that are easy to get wrong:
  *
- *  - `--bg` **always exits 0**, even when the job never starts. A zero exit proves nothing; the
- *    resolved row is the only evidence, and its absence is `DISPATCH_FAILED` (S-10).
+ *  - `--bg` exits 0 even when the job never starts. A zero exit proves nothing; the resolved row is
+ *    the only evidence, and its absence is `DISPATCH_FAILED` (S-10). A *non-zero* exit is the rarer
+ *    foreground refusal — Claude Code's folder trust above all — and is reported with the CLI's own
+ *    words (`FOLDER_NOT_TRUSTED`, issue #1).
  *  - `startedAt` is a *number*, and it mutates once shortly after the row appears. A `>=` filter
  *    tolerates that; anything that caches or diffs it does not.
  *
@@ -18,12 +20,13 @@
 import * as vscode from 'vscode';
 
 import { ELEVATED_PERMISSION_MODES } from '../core/argv';
+import { classifyDispatchExit } from '../core/dispatchFailure';
 import { findDispatchedRow } from '../core/rows';
 import { sanitiseJobName } from '../core/names';
 import { config } from '../config';
 import { SessionError } from '../errors';
-import type { ClaudeCli } from '../claude/cli';
-import type { Logger } from '../log';
+import type { ClaudeCli, DispatchOutcome } from '../claude/cli';
+import { redactText, type Logger } from '../log';
 import type { SessionEntry, SessionRegistry } from '../model/registry';
 import { assertCwdAllowed } from '../model/cwd';
 import type { SessionFileStore } from '../store/sessionFileStore';
@@ -77,6 +80,11 @@ export class Dispatcher {
     return this.startDispatch(entry, token);
   }
 
+  /** The exact command a dispatch for this file would run: its real name and flags (R-118). */
+  commandLineFor(entry: SessionEntry): Promise<string> {
+    return this.cli.dispatchCommandLine(sanitiseJobName(entry.label), config.defaults(entry.uri));
+  }
+
   private startDispatch(entry: SessionEntry, token?: vscode.CancellationToken): Promise<string> {
     const promise = this.dispatchAndBind(entry, token).finally(() => this.inFlight.delete(entry.key));
     this.inFlight.set(entry.key, promise);
@@ -93,11 +101,7 @@ export class Dispatcher {
     const name = sanitiseJobName(entry.label);
     const outcome = await this.cli.dispatch(name, cwd, defaults);
     if (outcome.result.code !== 0) {
-      throw new SessionError(
-        'DISPATCH_FAILED',
-        'Claude Code could not start a background session.',
-        `${outcome.commandLine}\nexit ${outcome.result.code}\n${outcome.result.stderr || outcome.result.stdout}`.trim(),
-      );
+      throw exitFailure(outcome);
     }
 
     const row = await this.resolveRow(outcome.name, cwd, outcome.dispatchTime, token);
@@ -106,6 +110,7 @@ export class Dispatcher {
         'DISPATCH_FAILED',
         'The background session failed immediately after starting.',
         `job ${row.id}\n${outcome.commandLine}`,
+        { commandLine: outcome.commandLine, cwd },
       );
     }
 
@@ -176,6 +181,27 @@ export class Dispatcher {
     }
     await this.context.globalState.update(key, true);
   }
+}
+
+/**
+ * A non-zero exit from `--bg` is a definite failure from a foreground check (see dispatchFailure.ts).
+ * The CLI's own sentence travels with the error so the placeholder can show it, instead of leaving
+ * the reason in the output channel only (issue #1).
+ */
+function exitFailure(outcome: DispatchOutcome): SessionError {
+  const failure = classifyDispatchExit(outcome.result);
+  const detail = `${outcome.commandLine}\nexit ${outcome.result.code}\n${outcome.result.stderr || outcome.result.stdout}`.trim();
+  const context = { commandLine: outcome.commandLine, output: redactText(failure.output), cwd: outcome.cwd };
+
+  if (failure.kind === 'folderNotTrusted') {
+    return new SessionError(
+      'FOLDER_NOT_TRUSTED',
+      vscode.l10n.t('Claude Code does not trust {0} yet.', outcome.cwd),
+      detail,
+      context,
+    );
+  }
+  return new SessionError('DISPATCH_FAILED', 'Claude Code could not start a background session.', detail, context);
 }
 
 function sleep(ms: number): Promise<void> {

@@ -272,8 +272,8 @@ retired. There are no fields.)*
   - `startedAt` **mutates once** after the row appears (+1289 ms observed). A `>=` filter tolerates it,
     but it **MUST NOT** be cached, diffed on, or used as an identity key; match on `id`/`sessionId`.
   - The **key set is not stable**: `pid` and `status` are absent ~1 s after dispatch and present by ~4 s,
-    so the parser **MUST** treat them as optional or it will throw on this very poll. Dispatch exit code
-    is not a signal either — `--bg` always exits 0 (§5.11).
+    so the parser **MUST** treat them as optional or it will throw on this very poll. A zero dispatch exit
+    is not a signal either — `--bg` exits 0 even when the job fails (§5.11).
   Success also **MUST NOT** be inferred from `state.json`'s `output.result`/`output.detail`, which are
   generated summaries and were observed to read `"NONE"` for a session that had in fact replied ✅ (S-4).
 - R-223 Opening a file that already has a valid binding **MUST NOT** modify it. Opening must never
@@ -787,7 +787,8 @@ Every failure has a code, a message, a primary action, and defined degraded beha
 | `CLI_TOO_OLD` | Capability probe fails | Same, naming the missing capability |
 | `AGENT_VIEW_DISABLED` | `disableAgentView` / `CLAUDE_CODE_DISABLE_AGENT_VIEW` / managed policy 📄 | Explain that background sessions are unavailable; offer a plain interactive terminal, documented as **not** detach-safe |
 | `SUPERVISOR_UNREACHABLE` | `claude daemon status` exits 1 **and** a job was expected | Show status; offer Retry (any dispatch restarts it) and Open daemon.log |
-| `DISPATCH_FAILED` | **Not** a non-zero exit — `claude --bg` **always exits 0** ✅ (S-5), even for a bad `--model`, because the failure happens inside the detached child ("exit 1 before init"). Detected instead by the resolved row reaching `state: failed`, or by no row appearing at all | Verbatim output + Retry; no binding written (R-114) |
+| `DISPATCH_FAILED` | Mostly **not** a non-zero exit — `claude --bg` **exits 0** ✅ (S-5) even for a bad `--model`, because the failure happens inside the detached child ("exit 1 before init"). Detected instead by the resolved row reaching `state: failed`, or by no row appearing at all. A non-zero exit is a foreground refusal and also lands here, unless it is `FOLDER_NOT_TRUSTED` | Verbatim output and the command line that actually ran, in the placeholder + Retry; no binding written (R-114) |
+| `FOLDER_NOT_TRUSTED` | `claude --bg` exits **1** with `Workspace not trusted …` ✅ (issue #1): Claude Code's own per-folder trust, not VS Code's | Name the folder; offer *Open Claude Code in this folder* (an interactive `claude` there, which shows the trust prompt) + Retry (R-602) |
 | `RESOLVE_TIMEOUT` | No matching row within 60 s | As above, plus "run `claude agents` to inspect" |
 | `JOB_MISSING` | Binding dangles | R-150 recovery, user-initiated only |
 | `ATTACH_FAILED` | `No job matching …` | Reconcile immediately, then offer recovery |
@@ -899,6 +900,12 @@ had to cover for the earlier field-bearing format is simply gone (§4.2); what r
   extension **MUST NOT** create or attach to any session and **MUST NOT** execute the CLI at all.
   Decorations and tree are disabled; one notification explains why.
 - R-601 Trust changes **MUST** be handled live (`onDidGrantWorkspaceTrust`).
+- R-602 **Claude Code's folder trust is a separate gate.** A trusted VS Code workspace can contain
+  folders where Claude Code's trust prompt was never accepted, and `--bg` refuses them with exit 1 ✅
+  (`FOLDER_NOT_TRUSTED`, §5.11). The extension **MUST** name the folder and offer to open an
+  interactive `claude` there — the CLI's own remedy — and **MUST NOT** grant the trust itself by
+  writing Claude Code's configuration. The terminal it opens runs the resolved native executable with no
+  arguments (R-610, R-620); the folder is the dispatch cwd, never a path parsed from CLI output.
 
 ### 8.2 Command construction
 
