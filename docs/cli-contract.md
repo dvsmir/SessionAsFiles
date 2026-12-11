@@ -124,6 +124,20 @@ way to grant it is to run an interactive `claude` in the folder and accept the p
 proves nothing, and a non-zero exit is reported with the CLI's own words (`FOLDER_NOT_TRUSTED`,
 `DISPATCH_FAILED`).
 
+How far trust reaches, measured with zero-cost `--exec 'echo hi'` jobs ✅ (2.1.345):
+
+| Folder | Its own trust | Result |
+| --- | --- | --- |
+| New plain folder under a trusted plain folder | none | **runs** — trust carries down |
+| New `git init` folder under a trusted plain folder | none | **refused** |
+| Git repository root under a trusted plain folder | none | **refused** |
+| Plain subfolder of that repository | none | **refused** |
+| Fresh folder in the temp directory | none, no trusted ancestor | **refused** |
+
+So trust carries down into plain subfolders but stops at a git repository whose own root is untrusted.
+`--exec` jobs are refused like any other. Both facts shape the integration runner: its per-run
+workspaces live under one fixed parent that is trusted once, outside any repository.
+
 Dropped along with the file fields: `--allowed-tools` / `--disallowed-tools` / `--mcp-config` and any
 spawn-`env` injection. Per-session equivalents are set inside the session itself (`/permissions`,
 `/model`, `/agents`, `/add-dir`), which the CLI persists with the conversation. **`--settings` came back

@@ -16,6 +16,12 @@ import * as path from 'path';
 import { SessionError } from '../errors';
 import type { Logger } from '../log';
 
+/**
+ * The three methods resolution logs with. Narrower than `Logger` so the integration runner — plain
+ * Node, no `vscode` module — can resolve the CLI the same way the extension does.
+ */
+export type ResolveLog = Pick<Logger, 'info' | 'warn' | 'debug'>;
+
 export type ResolvedCli = {
   /** A native executable. Always spawnable with `shell: false`. */
   executable: string;
@@ -48,7 +54,7 @@ export function invalidateResolveCache(): void {
 export async function resolveClaude(
   configured: string | undefined,
   terminalEnv: Record<string, string | null>,
-  log: Logger,
+  log: ResolveLog,
 ): Promise<ResolvedCli> {
   const found = configured
     ? await checkConfigured(configured)
@@ -96,7 +102,7 @@ async function checkConfigured(configured: string): Promise<{ path: string; sour
 
 async function search(
   terminalEnv: Record<string, string | null>,
-  log: Logger,
+  log: ResolveLog,
 ): Promise<{ path: string; source: string }> {
   const env = mergeEnv(process.env, terminalEnv);
 
@@ -183,7 +189,7 @@ function mergeEnv(base: NodeJS.ProcessEnv, overrides: Record<string, string | nu
 }
 
 /** R-701. Never spawn a `.cmd`/`.bat`/`.ps1` — follow it to a native target. */
-async function followShim(found: string, source: string, log: Logger): Promise<ResolvedCli> {
+async function followShim(found: string, source: string, log: ResolveLog): Promise<ResolvedCli> {
   const ext = path.extname(found).toLowerCase();
 
   if (ext === '.exe' || (!IS_WINDOWS && ext === '')) {

@@ -16,7 +16,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { findDispatchedRow, findRowById } from '../../core/rows';
-import { claude, EXTENSION_ID, rows, run, waitFor, workspaceRoot } from './support';
+import { claude, EXTENSION_ID, removeJobs, rows, run, waitFor, workspaceRoot } from './support';
 
 /** Bounded on purpose: if teardown never runs, the job still ends on its own. */
 const TICKS = 180;
@@ -50,13 +50,7 @@ suite('R-140/R-142: renaming and deleting a session file', () => {
     await vscode.workspace
       .getConfiguration('sessionFiles')
       .update('stopOnDelete', undefined, vscode.ConfigurationTarget.Workspace);
-    for (const id of dispatched) {
-      try {
-        await run(['stop', id]);
-      } catch {
-        // Best-effort: the job is time-bounded anyway.
-      }
-    }
+    await removeJobs(dispatched);
   });
 
   test('the attachment follows a renamed file, and the job is untouched (R-140)', async function () {
