@@ -146,6 +146,18 @@ export function buildLogsArgs(jobId: string): string[] {
   return ['logs', assertJobId(jobId)];
 }
 
+/**
+ * The interactive agent view narrowed to one folder — where a job that could not be identified after
+ * dispatch can be found by eye (spec §5.11, `RESOLVE_TIMEOUT`). The folder is the extension's own
+ * dispatch cwd, so it is absolute; anything that could read as a flag is refused, not passed.
+ */
+export function buildAgentViewArgs(cwd: string): string[] {
+  if (cwd.trim() === '' || cwd.startsWith('-')) {
+    throw new Error(`refusing to pass ${JSON.stringify(cwd)} as --cwd`);
+  }
+  return ['agents', '--cwd', cwd];
+}
+
 export function buildDaemonStatusArgs(): string[] {
   return ['daemon', 'status'];
 }

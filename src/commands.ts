@@ -17,7 +17,8 @@ import type { ClaudeCli } from './claude/cli';
 import type { SessionEntry, SessionRegistry } from './model/registry';
 import type { AttachmentManager } from './attach/attachmentManager';
 import type { Dispatcher } from './flows/dispatch';
-import { OPEN_CLAUDE_IN_FOLDER_COMMAND, openClaudeInFolder } from './flows/folderTrust';
+import { openRemedyTerminal, RUN_REMEDY_COMMAND } from './flows/remedy';
+import { parseRemedy } from './core/remedy';
 import type { Lifecycle } from './flows/lifecycle';
 import type { StatusPoller } from './poll/statusPoller';
 import { reportError, withProgress } from './ui/notify';
@@ -50,9 +51,14 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
     });
 
   return [
-    // Internal (not in the manifest): the action on a FOLDER_NOT_TRUSTED notification.
-    register(OPEN_CLAUDE_IN_FOLDER_COMMAND, async (cwd) => {
-      await openClaudeInFolder(cli, log, cwd);
+    // Internal (not in the manifest): a notification's remedy button (R-504). The argument is
+    // re-validated, because any caller can execute a command.
+    register(RUN_REMEDY_COMMAND, async (arg) => {
+      const remedy = parseRemedy(arg);
+      if (!remedy) {
+        throw new SessionError('CWD_INVALID', vscode.l10n.t('That fix cannot be run here.'), JSON.stringify(arg));
+      }
+      await openRemedyTerminal(cli, log, remedy);
     }),
 
     register('sessionFiles.newInFolder', async (arg) => {

@@ -8,11 +8,17 @@
  * (R-118) and the only place a failure can be reported without a modal dialog, and because the
  * hand-off is a *tab replacement*, the view column has to be read from the panel before the terminal
  * is created.
+ *
+ * A failure that knows its fix shows the fix as a command with a Run button, not as prose (R-504). For
+ * Claude Code's folder trust the placeholder then *waits*: it re-attempts the dispatch every couple of
+ * seconds while the trust prompt is open, and the moment the folder is trusted the session opens and
+ * the helper terminal closes — the user accepts one prompt and is done.
  */
 
 import * as vscode from 'vscode';
 
 import { renderCommand } from '../core/argv';
+import { remedyUnblocksRetry } from '../core/remedy';
 import { config } from '../config';
 import { isSessionError, SessionError } from '../errors';
 import { describe, type Logger } from '../log';
@@ -20,13 +26,34 @@ import type { ClaudeCli } from '../claude/cli';
 import type { SessionEntry, SessionRegistry } from '../model/registry';
 import type { AttachmentManager } from '../attach/attachmentManager';
 import type { Dispatcher } from '../flows/dispatch';
-import { openClaudeInFolder } from '../flows/folderTrust';
+import { openRemedyTerminal, remedyCommandLine, remedyExplanation } from '../flows/remedy';
 import { reportError } from '../ui/notify';
+
+/** How often the dispatch is re-attempted while the trust prompt is open. A refusal costs ~1 s. */
+const WAIT_INTERVAL_MS = 2_000;
+/** After this the placeholder stops trying and shows the error again, fix still on offer. */
+const WAIT_LIMIT_MINUTES = 5;
+
+/**
+ * What one attempt came to. `blocked` exists only for quiet attempts: the folder is still untrusted,
+ * which is the expected answer while the user reads the trust prompt, so nothing is rendered.
+ */
+type Outcome = 'opened' | 'blocked' | 'failed';
+
+type RunOptions = {
+  /** The user pressed a button: start even when `openAction` is `peek` (R-117). */
+  userAsked?: boolean;
+  /** A re-attempt while waiting: no progress flicker, and a trust refusal is not rendered. */
+  quiet?: boolean;
+};
 
 /** Per-panel state the webview's buttons act on. */
 type PanelState = {
-  /** Set while the panel shows FOLDER_NOT_TRUSTED: the folder its action opens Claude Code in. */
-  trustFolder?: string;
+  disposed: boolean;
+  /** The error on screen, kept so it can be shown again when a wait ends without success. */
+  error?: SessionError;
+  /** Set while the panel waits for a remedy to take effect. */
+  waiting?: { terminal: vscode.Terminal; stop(): void };
 };
 
 export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
@@ -52,15 +79,25 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       command: '',
     });
 
-    const state: PanelState = {};
+    const state: PanelState = { disposed: false };
+    panel.onDidDispose(() => {
+      state.disposed = true;
+      state.waiting?.stop();
+    });
 
     panel.webview.onDidReceiveMessage((message: { type?: string }) => {
       switch (message?.type) {
         case 'retry':
-          void this.run(document, panel, token, state);
+          void this.run(document, panel, token, state, { userAsked: true });
           return;
-        case 'trustFolder':
-          void this.openTrustPrompt(panel, state);
+        case 'runFix':
+          void this.runFix(document, panel, token, state);
+          return;
+        case 'showTerminal':
+          state.waiting?.terminal.show(false);
+          return;
+        case 'stopWaiting':
+          this.stopWaiting(panel, state);
           return;
         case 'openAsText':
           panel.dispose();
@@ -72,7 +109,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       }
     });
 
-    await this.run(document, panel, token, state);
+    await this.run(document, panel, token, state, {});
   }
 
   private async run(
@@ -80,10 +117,15 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
     panel: vscode.WebviewPanel,
     token: vscode.CancellationToken,
     state: PanelState,
-  ): Promise<void> {
+    options: RunOptions,
+  ): Promise<Outcome> {
     // The column is captured *before* anything async: the terminal must land where the tab is.
     const viewColumn = panel.viewColumn ?? vscode.ViewColumn.Active;
-    state.trustFolder = undefined;
+    if (!options.quiet) {
+      // A fresh attempt forgets the last error, so its fix cannot be run against a different one. A
+      // quiet attempt keeps it: that is what the screen goes back to if the wait ends.
+      state.error = undefined;
+    }
 
     try {
       const entry = await this.registry.refresh(document.uri);
@@ -97,7 +139,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
           vscode.l10n.t('This file does not start with a job id: {0}', entry.parsed.reason),
           { showOpenAsText: true },
         );
-        return;
+        return 'failed';
       }
 
       // Already attached: reveal what exists and give the tab back (R-121).
@@ -105,28 +147,31 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       if (existing) {
         existing.terminal.show(false);
         panel.dispose();
-        return;
+        return 'opened';
       }
 
-      if (!entry.id && config.openAction(document.uri) === 'peek') {
-        // R-117's opt-out: the user does not want opening a file to start an agent.
+      if (!entry.id && !options.userAsked && config.openAction(document.uri) === 'peek') {
+        // R-117's opt-out: the user does not want *opening* a file to start an agent. Its button is
+        // the explicit request, so it passes `userAsked` and gets past this check.
         this.fail(panel, vscode.l10n.t('This session has not started yet.'), {
           retryLabel: vscode.l10n.t('Start session'),
         });
-        return;
+        return 'failed';
       }
 
       const preview = await this.previewCommand(entry);
-      this.update(panel, {
-        status: entry.id
-          ? vscode.l10n.t('Attaching to session {0}…', entry.id)
-          : vscode.l10n.t('Starting a new session in {0}…', entry.cwd),
-        command: preview,
-      });
+      if (!options.quiet) {
+        this.update(panel, {
+          status: entry.id
+            ? vscode.l10n.t('Attaching to session {0}…', entry.id)
+            : vscode.l10n.t('Starting a new session in {0}…', entry.cwd),
+          command: preview,
+        });
+      }
 
       const jobId = await this.dispatcher.ensureBound(entry, token);
       if (token.isCancellationRequested) {
-        return;
+        return 'failed';
       }
 
       this.update(panel, { status: vscode.l10n.t('Attaching to session {0}…', jobId), command: preview });
@@ -138,11 +183,17 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
 
       // The hand-off: the terminal now owns this tab position.
       panel.dispose();
+      return 'opened';
     } catch (error) {
       if (error instanceof vscode.CancellationError) {
         panel.dispose();
-        return;
+        return 'failed';
       }
+      if (options.quiet && isSessionError(error) && error.code === 'FOLDER_NOT_TRUSTED') {
+        this.log.debug(`still waiting for Claude Code to trust ${error.context.remedy?.cwd ?? 'the folder'}`);
+        return 'blocked';
+      }
+
       this.log.error(`open failed for ${document.uri.fsPath}`, error);
       if (isSessionError(error) && error.detail) {
         this.log.error(`  ${error.code}: ${error.detail}`);
@@ -153,44 +204,143 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
           showOpenAsText: true,
           detail: describe(error),
         });
-        return;
+        return 'failed';
       }
-
-      // The command that actually ran, and what the CLI said about it (issue #1): the cause belongs
-      // on the screen the user is looking at, not only in the output channel.
-      const shared = {
-        showOpenAsText: true,
-        command: error.context.commandLine,
-        output: error.context.output,
-      };
-      if (error.code === 'FOLDER_NOT_TRUSTED' && error.context.cwd) {
-        state.trustFolder = error.context.cwd;
-        this.fail(panel, error.message, {
-          ...shared,
-          detail: vscode.l10n.t(
-            'Claude Code asks once per folder before it works there. Open Claude Code in this folder, accept the trust prompt, then select Try again.',
-          ),
-          action: { type: 'trustFolder', label: vscode.l10n.t('Open Claude Code in this folder') },
-        });
-        return;
-      }
-      this.fail(panel, error.message, { ...shared, detail: error.code });
+      await this.showError(panel, state, error);
+      return 'failed';
     }
   }
 
-  /** FOLDER_NOT_TRUSTED's remedy: the interactive `claude` whose first run asks for trust. */
-  private async openTrustPrompt(panel: vscode.WebviewPanel, state: PanelState): Promise<void> {
-    if (!state.trustFolder) {
+  /**
+   * The command that actually ran, what the CLI said about it (issue #1), and — when the error knows
+   * one — the command that fixes it, ready to run (R-504).
+   */
+  private async showError(panel: vscode.WebviewPanel, state: PanelState, error: SessionError, note?: string): Promise<void> {
+    state.error = error;
+    const remedy = error.context.remedy;
+    const fix = remedy
+      ? {
+          explanation: remedyExplanation(remedy, remedyUnblocksRetry(remedy)),
+          command: await remedyCommandLine(this.cli, remedy),
+          where: vscode.l10n.t('in {0}', remedy.cwd),
+          label: vscode.l10n.t('Run in terminal'),
+        }
+      : undefined;
+    this.fail(panel, error.message, {
+      showOpenAsText: true,
+      command: error.context.commandLine,
+      output: error.context.output,
+      fix,
+      detail: [note, error.code].filter(Boolean).join('\n'),
+    });
+  }
+
+  /** The Run button: the remedy in a terminal, then — for trust — wait for it to take effect. */
+  private async runFix(
+    document: vscode.TextDocument,
+    panel: vscode.WebviewPanel,
+    token: vscode.CancellationToken,
+    state: PanelState,
+  ): Promise<void> {
+    const remedy = state.error?.context.remedy;
+    if (!remedy || state.waiting) {
       return;
     }
+    const waits = remedyUnblocksRetry(remedy);
+
+    let terminal: vscode.Terminal;
     try {
-      await openClaudeInFolder(this.cli, this.log, state.trustFolder);
-      void panel.webview.postMessage({
-        type: 'detail',
-        detail: vscode.l10n.t('Accept the trust prompt in the terminal, then select Try again.'),
-      });
+      terminal = await openRemedyTerminal(
+        this.cli,
+        this.log,
+        remedy,
+        waits
+          ? vscode.l10n.t('Accept the trust prompt. The session opens by itself once the folder is trusted.')
+          : undefined,
+      );
     } catch (error) {
-      await reportError(this.log, error, 'openClaudeInFolder');
+      await reportError(this.log, error, 'runRemedy');
+      return;
+    }
+
+    if (waits) {
+      await this.waitForTrust(document, panel, token, state, terminal, remedy.cwd);
+    }
+  }
+
+  /**
+   * Re-attempt the dispatch until the folder is trusted. Each refusal is a ~1 s foreground exit that
+   * creates nothing (cli-contract §3), so trying is the cheapest and only reliable check — the
+   * extension does not read Claude Code's trust store (R-602).
+   */
+  private async waitForTrust(
+    document: vscode.TextDocument,
+    panel: vscode.WebviewPanel,
+    token: vscode.CancellationToken,
+    state: PanelState,
+    terminal: vscode.Terminal,
+    cwd: string,
+  ): Promise<void> {
+    let stopped = false;
+    const waiting = { terminal, stop: () => (stopped = true) };
+    state.waiting = waiting;
+    void panel.webview.postMessage({
+      type: 'waiting',
+      status: vscode.l10n.t('Waiting for you to accept the trust prompt in the terminal…'),
+      detail: vscode.l10n.t('This session starts by itself once Claude Code trusts {0}.', cwd),
+    });
+
+    const deadline = Date.now() + WAIT_LIMIT_MINUTES * 60_000;
+    let note: string | undefined;
+    try {
+      for (;;) {
+        await sleep(WAIT_INTERVAL_MS);
+        if (stopped || state.disposed) {
+          return;
+        }
+        // Read before the attempt: a terminal that ended earlier gets one last try, not a verdict.
+        const terminalEnded = terminal.exitStatus !== undefined;
+        const outcome = await this.run(document, panel, token, state, { userAsked: true, quiet: true });
+        if (outcome === 'opened') {
+          // The helper did its one job. Left open it would be an idle interactive session that looks
+          // like the user's own, so it goes — unless the user already closed it.
+          if (terminal.exitStatus === undefined) {
+            terminal.dispose();
+          }
+          return;
+        }
+        if (outcome === 'failed' || stopped || state.disposed) {
+          // A different failure is already on screen, or the user stopped waiting.
+          return;
+        }
+        if (terminalEnded) {
+          note = vscode.l10n.t('The terminal closed before the folder was trusted.');
+          break;
+        }
+        if (Date.now() >= deadline) {
+          note = vscode.l10n.t('Stopped waiting after {0} minutes.', WAIT_LIMIT_MINUTES);
+          break;
+        }
+      }
+    } finally {
+      if (state.waiting === waiting) {
+        state.waiting = undefined;
+      }
+    }
+
+    if (state.error && !state.disposed) {
+      await this.showError(panel, state, state.error, note);
+    }
+  }
+
+  private stopWaiting(panel: vscode.WebviewPanel, state: PanelState): void {
+    if (!state.waiting) {
+      return;
+    }
+    state.waiting.stop();
+    state.waiting = undefined;
+    if (state.error) {
+      void this.showError(panel, state, state.error);
     }
   }
 
@@ -222,8 +372,8 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       command?: string;
       /** The CLI's own words, shown verbatim. */
       output?: string;
-      /** A primary action ahead of Try again, which then becomes secondary. */
-      action?: { type: 'trustFolder'; label: string };
+      /** The fix, as a runnable command. Its button is primary, and Try again becomes secondary. */
+      fix?: { explanation: string; command: string; where: string; label: string };
     } = {},
   ): void {
     void panel.webview.postMessage({
@@ -232,7 +382,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       detail: options.detail,
       command: options.command,
       output: options.output,
-      action: options.action,
+      fix: options.fix,
       showOpenAsText: options.showOpenAsText ?? false,
       retryLabel: options.retryLabel ?? vscode.l10n.t('Try again'),
     });
@@ -255,6 +405,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
   body { font-family: var(--vscode-font-family); color: var(--vscode-foreground);
          padding: 2.5rem 3rem; line-height: 1.5; }
   h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 .25rem; }
+  h2 { font-size: .95rem; font-weight: 600; margin: 0 0 .35rem; }
   .path { color: var(--vscode-descriptionForeground); font-size: .9rem; margin-bottom: 1.5rem; }
   .status { margin: 0 0 1rem; }
   .command { font-family: var(--vscode-editor-font-family); font-size: .85rem;
@@ -264,6 +415,12 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
   .output { font-family: var(--vscode-editor-font-family); font-size: .85rem; white-space: pre-wrap;
             word-break: break-word; border-left: 2px solid var(--vscode-errorForeground);
             padding-left: .75rem; margin: 1rem 0; }
+  .fix { margin: 1.5rem 0; padding: .9rem 1rem; border-left: 3px solid var(--vscode-button-background);
+         background: var(--vscode-textBlockQuote-background); }
+  .fix p { margin: 0 0 .6rem; }
+  .fix-command { font-family: var(--vscode-editor-font-family); font-size: .9rem; white-space: pre-wrap;
+                 word-break: break-all; }
+  .fix-where { color: var(--vscode-descriptionForeground); font-size: .85rem; margin-bottom: .75rem; }
   .detail { color: var(--vscode-descriptionForeground); font-size: .85rem; white-space: pre-wrap; }
   .actions { margin-top: 1.5rem; display: flex; gap: .5rem; }
   button { font-family: inherit; font-size: .9rem; padding: .35rem 1rem; border: none; cursor: pointer;
@@ -278,51 +435,75 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
 <p class="status" id="status">${escapeHtml(initial.status)}</p>
 <div class="command" id="command" ${initial.command ? '' : 'hidden'}>${escapeHtml(initial.command)}</div>
 <div class="output" id="output" hidden></div>
+<section class="fix" id="fix" hidden>
+  <h2>${escapeHtml(vscode.l10n.t('Fix'))}</h2>
+  <p id="fixText"></p>
+  <div class="fix-command" id="fixCommand"></div>
+  <div class="fix-where" id="fixWhere"></div>
+  <button id="fixRun"></button>
+</section>
 <p class="detail" id="detail" hidden></p>
 <div class="actions" id="actions" hidden>
-  <button id="action" hidden></button>
   <button id="retry"></button>
   <button id="openAsText" class="secondary" hidden>${escapeHtml(vscode.l10n.t('Open as text'))}</button>
   <button id="showOutput" class="secondary">${escapeHtml(vscode.l10n.t('Show log'))}</button>
 </div>
+<div class="actions" id="waitActions" hidden>
+  <button id="showTerminal">${escapeHtml(vscode.l10n.t('Show terminal'))}</button>
+  <button id="stopWaiting" class="secondary">${escapeHtml(vscode.l10n.t('Stop waiting'))}</button>
+</div>
 <script nonce="${nonce}">
   const vscodeApi = acquireVsCodeApi();
-  const status = document.getElementById('status');
-  const command = document.getElementById('command');
-  const output = document.getElementById('output');
-  const detail = document.getElementById('detail');
-  const actions = document.getElementById('actions');
-  const action = document.getElementById('action');
-  const retry = document.getElementById('retry');
-  const openAsText = document.getElementById('openAsText');
-  let actionType = '';
+  const $ = (id) => document.getElementById(id);
+  const status = $('status');
+  const command = $('command');
+  const output = $('output');
+  const fix = $('fix');
+  const detail = $('detail');
+  const actions = $('actions');
+  const waitActions = $('waitActions');
+  const retry = $('retry');
+  const openAsText = $('openAsText');
+  const post = (type) => vscodeApi.postMessage({ type });
+
   retry.addEventListener('click', () => {
     actions.hidden = true;
     status.className = 'status';
-    vscodeApi.postMessage({ type: 'retry' });
+    post('retry');
   });
-  action.addEventListener('click', () => {
-    if (actionType) {
-      vscodeApi.postMessage({ type: actionType });
-    }
-  });
-  openAsText.addEventListener('click', () => vscodeApi.postMessage({ type: 'openAsText' }));
-  document.getElementById('showOutput').addEventListener('click', () => vscodeApi.postMessage({ type: 'showOutput' }));
+  $('fixRun').addEventListener('click', () => post('runFix'));
+  $('showTerminal').addEventListener('click', () => post('showTerminal'));
+  $('stopWaiting').addEventListener('click', () => post('stopWaiting'));
+  openAsText.addEventListener('click', () => post('openAsText'));
+  $('showOutput').addEventListener('click', () => post('showOutput'));
+
+  function showDetail(text) {
+    detail.textContent = text || '';
+    detail.hidden = !text;
+  }
+
   window.addEventListener('message', (event) => {
     const message = event.data;
     if (message.type === 'status') {
       status.textContent = message.status;
       status.className = 'status';
       output.hidden = true;
-      detail.hidden = true;
+      fix.hidden = true;
+      showDetail('');
       actions.hidden = true;
+      waitActions.hidden = true;
       command.textContent = message.command || '';
       command.hidden = !message.command;
       return;
     }
-    if (message.type === 'detail') {
-      detail.textContent = message.detail || '';
-      detail.hidden = !message.detail;
+    if (message.type === 'waiting') {
+      status.textContent = message.status;
+      status.className = 'status';
+      output.hidden = true;
+      fix.hidden = true;
+      showDetail(message.detail);
+      actions.hidden = true;
+      waitActions.hidden = false;
       return;
     }
     if (message.type === 'error') {
@@ -334,19 +515,27 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       }
       output.textContent = message.output || '';
       output.hidden = !message.output;
-      detail.textContent = message.detail || '';
-      detail.hidden = !message.detail;
-      actionType = message.action ? message.action.type : '';
-      action.textContent = message.action ? message.action.label : '';
-      action.hidden = !message.action;
+      if (message.fix) {
+        $('fixText').textContent = message.fix.explanation;
+        $('fixCommand').textContent = message.fix.command;
+        $('fixWhere').textContent = message.fix.where;
+        $('fixRun').textContent = message.fix.label;
+      }
+      fix.hidden = !message.fix;
+      showDetail(message.detail);
       retry.textContent = message.retryLabel;
-      retry.className = message.action ? 'secondary' : '';
+      retry.className = message.fix ? 'secondary' : '';
       openAsText.hidden = !message.showOpenAsText;
+      waitActions.hidden = true;
       actions.hidden = false;
     }
   });
 </script>`;
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function escapeHtml(text: string): string {

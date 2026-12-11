@@ -7,6 +7,8 @@
  * (eviction) fires every time the user attaches from a second window.
  */
 
+import type { Remedy } from './core/remedy';
+
 export type ErrorCode =
   /** VS Code's restricted mode. Not to be confused with `FOLDER_NOT_TRUSTED`. */
   | 'UNTRUSTED_WORKSPACE'
@@ -37,8 +39,8 @@ export type SessionErrorContext = {
    * "verbatim output + Retry"), never in a notification body (R-500).
    */
   output?: string;
-  /** The folder the failure is about, for actions that act on it. */
-  cwd?: string;
+  /** A command that fixes or explains the failure, which the surfaces offer to run (R-504). */
+  remedy?: Remedy;
 };
 
 export class SessionError extends Error {

@@ -110,7 +110,7 @@ export class Dispatcher {
         'DISPATCH_FAILED',
         'The background session failed immediately after starting.',
         `job ${row.id}\n${outcome.commandLine}`,
-        { commandLine: outcome.commandLine, cwd },
+        { commandLine: outcome.commandLine, remedy: { kind: 'jobLogs', cwd, jobId: row.id } },
       );
     }
 
@@ -156,6 +156,7 @@ export class Dispatcher {
       'RESOLVE_TIMEOUT',
       'The session started but could not be identified, so nothing was written to the file.',
       `name=${name} cwd=${cwd} dispatchTime=${dispatchTime}`,
+      { remedy: { kind: 'agentView', cwd } },
     );
   }
 
@@ -191,14 +192,14 @@ export class Dispatcher {
 function exitFailure(outcome: DispatchOutcome): SessionError {
   const failure = classifyDispatchExit(outcome.result);
   const detail = `${outcome.commandLine}\nexit ${outcome.result.code}\n${outcome.result.stderr || outcome.result.stdout}`.trim();
-  const context = { commandLine: outcome.commandLine, output: redactText(failure.output), cwd: outcome.cwd };
+  const context = { commandLine: outcome.commandLine, output: redactText(failure.output) };
 
   if (failure.kind === 'folderNotTrusted') {
     return new SessionError(
       'FOLDER_NOT_TRUSTED',
       vscode.l10n.t('Claude Code does not trust {0} yet.', outcome.cwd),
       detail,
-      context,
+      { ...context, remedy: { kind: 'trustFolder', cwd: outcome.cwd } },
     );
   }
   return new SessionError('DISPATCH_FAILED', 'Claude Code could not start a background session.', detail, context);
