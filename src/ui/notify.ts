@@ -6,7 +6,7 @@
 import * as vscode from 'vscode';
 
 import { isCancellation, isSessionError } from '../errors';
-import { OPEN_CLAUDE_IN_FOLDER_COMMAND } from '../flows/folderTrust';
+import { remedyTitle, RUN_REMEDY_COMMAND } from '../flows/remedy';
 import { describe, type Logger } from '../log';
 
 export async function reportError(log: Logger, error: unknown, context?: string): Promise<void> {
@@ -29,16 +29,16 @@ export async function reportError(log: Logger, error: unknown, context?: string)
     : vscode.l10n.t('Something went wrong: {0}', shortMessage(error));
   const showLog = vscode.l10n.t('Show log');
 
-  // Claude Code's folder trust has a one-click remedy; offer it where the error is reported.
-  const trustFolder = isSessionError(error) && error.code === 'FOLDER_NOT_TRUSTED' ? error.context.cwd : undefined;
-  const openClaude = vscode.l10n.t('Open Claude Code in folder');
-  const actions = trustFolder ? [openClaude, showLog] : [showLog];
+  // An error that knows its fix offers to run it, ahead of the log (R-504).
+  const remedy = isSessionError(error) ? error.context.remedy : undefined;
+  const runRemedy = remedy ? remedyTitle(remedy) : undefined;
+  const actions = runRemedy ? [runRemedy, showLog] : [showLog];
 
   const choice = await vscode.window.showErrorMessage(message, ...actions);
   if (choice === showLog) {
     log.show();
-  } else if (choice === openClaude && trustFolder) {
-    await vscode.commands.executeCommand(OPEN_CLAUDE_IN_FOLDER_COMMAND, trustFolder);
+  } else if (remedy && choice === runRemedy) {
+    await vscode.commands.executeCommand(RUN_REMEDY_COMMAND, remedy);
   }
 }
 

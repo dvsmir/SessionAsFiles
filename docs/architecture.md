@@ -344,10 +344,10 @@ into a notification body (R-500). Full user-facing wording lives in `troubleshoo
 | `CLI_TOO_OLD` | Capability probe | Open install docs | As above, naming the missing capability |
 | `AGENT_VIEW_DISABLED` | `settings.json` / env / policy 📄 | Open settings | Explain; offer a plain interactive terminal marked **not detach-safe** |
 | `SUPERVISOR_UNREACHABLE` | `daemon status` exit 1 **and** a job expected | Retry | Any dispatch restarts it; offer `daemon.log`. Not an error when no jobs exist (R-511) |
-| `DISPATCH_FAILED` | Mostly **not** a non-zero exit — `claude --bg` exits 0 when the job fails ✅. Detected by the resolved row reaching `state: failed`, or by no row appearing at all; a non-zero exit other than trust also lands here | Retry | Verbatim output and the real command line in the placeholder; **no binding written** |
-| `FOLDER_NOT_TRUSTED` | `--bg` exit 1 with `Workspace not trusted …` on stderr ✅ (issue #1) | Open Claude Code in this folder | Interactive `claude` in the dispatch cwd shows the trust prompt; then Retry. **No binding written** (R-602) |
+| `DISPATCH_FAILED` | Mostly **not** a non-zero exit — `claude --bg` exits 0 when the job fails ✅. Detected by the resolved row reaching `state: failed`, or by no row appearing at all; a non-zero exit other than trust also lands here | Retry; for a `failed` row, run `claude logs <id>` (R-504) | Verbatim output and the real command line in the placeholder; **no binding written** |
+| `FOLDER_NOT_TRUSTED` | `--bg` exit 1 with `Workspace not trusted …` on stderr ✅ (issue #1) | Run `claude` in the folder | Interactive `claude` in the dispatch cwd shows the trust prompt. The placeholder re-attempts every 2 s and opens the session once trusted. **No binding written** until then (R-504, R-602) |
 | `SUPERVISOR_ENV_STALE` | Dispatch fails or the job lands `failed` while an attached session in the same cwd works | Restart the supervisor | Names the cause: a `--bg` worker inherits the daemon's environment frozen at daemon start, not ours ✅ (R-503) |
-| `RESOLVE_TIMEOUT` | No matching row in 60 s | Show Output | No binding; suggest `claude agents` |
+| `RESOLVE_TIMEOUT` | No matching row in 60 s | Run `claude agents --cwd <folder>` | No binding; the agent view shows the job that was not matched (R-504) |
 | `JOB_MISSING` | Binding absent from `--json --all` | Recover… | `?` badge, waits for the user (R-151) |
 | `ATTACH_FAILED` | `No job matching …` | Recover… | Immediate reconcile first |
 | `POLL_FAILED` | Spawn/parse failure ×N | Show Output | Backoff; decorations frozen + stale tooltip |

@@ -15,19 +15,28 @@ All notable changes to this extension are documented here, per
   started. It also warns when the session is mid-turn. An open viewer is detached first and
   re-attached afterwards, also when the restart fails. If the session is gone after a failed restart,
   the error says so and points to Recover Session.
+- **Errors offer their fix as a command you can run.** When an error has a known fix, the editor
+  shows a **Fix** section: the exact command, the folder it runs in, and a **Run in terminal** button.
+  A notification for the same error has the same button. Three errors have one so far:
+  - a folder Claude Code does not trust yet: run `claude` there;
+  - a session that started but could not be matched to its file: run `claude agents --cwd <folder>`;
+  - a session that failed right after starting: run `claude logs <id>`.
 
 ### Fixed
 
-- **A folder Claude Code has not trusted yet gets its own message** (#1). Before, opening a `.session`
-  file there showed a generic `DISPATCH_FAILED`, and the cause was only in the log. Now the editor
-  says *Claude Code does not trust \<folder\> yet*, shows what the CLI printed, and offers **Open
-  Claude Code in this folder**. That button starts an interactive `claude` in a terminal there. Accept
-  its trust prompt, then select Try again. A notification for the same error, for example after a
-  file is moved to a new folder, has the same button.
+- **A folder Claude Code has not trusted yet gets its own message, and a one-click way out** (#1).
+  Before, opening a `.session` file there showed a generic `DISPATCH_FAILED`, and the cause was only
+  in the log. Now the editor says *Claude Code does not trust \<folder\> yet*, shows what the CLI
+  printed, and offers to run `claude` in that folder. Accept the trust prompt in the terminal that
+  opens: the session starts and opens by itself, and the helper terminal closes. You don't need to go
+  back and try again. The editor stops waiting after 5 minutes, when you close that terminal, or when
+  you select Stop waiting.
 - **The command line in the editor is the real one.** It used to show the template `--bg --name
   "<file name>" …`, which looked as if the arguments were never filled in. It now shows the actual
   name and flags, both while starting and on failure. Any start failure now shows the CLI's own
   output in the editor, not only the error code.
+- **Start session works when `sessionFiles.openAction` is `peek`.** The button ran the same check
+  that had stopped the session, so it never started one.
 
 ## [0.2.0] — 2026-09-23
 

@@ -787,9 +787,9 @@ Every failure has a code, a message, a primary action, and defined degraded beha
 | `CLI_TOO_OLD` | Capability probe fails | Same, naming the missing capability |
 | `AGENT_VIEW_DISABLED` | `disableAgentView` / `CLAUDE_CODE_DISABLE_AGENT_VIEW` / managed policy 📄 | Explain that background sessions are unavailable; offer a plain interactive terminal, documented as **not** detach-safe |
 | `SUPERVISOR_UNREACHABLE` | `claude daemon status` exits 1 **and** a job was expected | Show status; offer Retry (any dispatch restarts it) and Open daemon.log |
-| `DISPATCH_FAILED` | Mostly **not** a non-zero exit — `claude --bg` **exits 0** ✅ (S-5) even for a bad `--model`, because the failure happens inside the detached child ("exit 1 before init"). Detected instead by the resolved row reaching `state: failed`, or by no row appearing at all. A non-zero exit is a foreground refusal and also lands here, unless it is `FOLDER_NOT_TRUSTED` | Verbatim output and the command line that actually ran, in the placeholder + Retry; no binding written (R-114) |
-| `FOLDER_NOT_TRUSTED` | `claude --bg` exits **1** with `Workspace not trusted …` ✅ (issue #1): Claude Code's own per-folder trust, not VS Code's | Name the folder; offer *Open Claude Code in this folder* (an interactive `claude` there, which shows the trust prompt) + Retry (R-602) |
-| `RESOLVE_TIMEOUT` | No matching row within 60 s | As above, plus "run `claude agents` to inspect" |
+| `DISPATCH_FAILED` | Mostly **not** a non-zero exit — `claude --bg` **exits 0** ✅ (S-5) even for a bad `--model`, because the failure happens inside the detached child ("exit 1 before init"). Detected instead by the resolved row reaching `state: failed`, or by no row appearing at all. A non-zero exit is a foreground refusal and also lands here, unless it is `FOLDER_NOT_TRUSTED` | Verbatim output and the command line that actually ran, in the placeholder + Retry; for a `failed` row, offer to run `claude logs <id>` (R-504); no binding written (R-114) |
+| `FOLDER_NOT_TRUSTED` | `claude --bg` exits **1** with `Workspace not trusted …` ✅ (issue #1): Claude Code's own per-folder trust, not VS Code's | Name the folder; offer to run `claude` there, whose trust prompt grants it, then start the session by itself once trusted (R-504, R-602) |
+| `RESOLVE_TIMEOUT` | No matching row within 60 s | As above, plus offer to run `claude agents --cwd <folder>` (R-504) |
 | `JOB_MISSING` | Binding dangles | R-150 recovery, user-initiated only |
 | `ATTACH_FAILED` | `No job matching …` | Reconcile immediately, then offer recovery |
 | `POLL_FAILED` | Repeated status failures | Backoff 2→60 s, status-bar warning, decorations frozen with a "stale since HH:MM" tooltip — **never** silently wrong |
@@ -811,6 +811,23 @@ Every failure has a code, a message, a primary action, and defined degraded beha
   it, then re-dispatch. The output channel (R-501) records the env the extension passed and the fact that
   it may not be the one in force. The Restart dialog (§5.7) says the same thing *before* the user acts,
   because "restart it so it picks up my new environment" is the natural expectation and the wrong one.
+- R-504 **An error that knows its fix MUST offer to run it, not only describe it.** The placeholder shows
+  the fix as the exact command line and the folder it runs in, with a *Run in terminal* button. A
+  notification offers the same fix as a button. Fixes form a closed set whose argv is built by the
+  extension, never taken from CLI output or file content (R-620). They run in a terminal on the
+  resolved native executable (R-610):
+
+  | Error | Fix |
+  | --- | --- |
+  | `FOLDER_NOT_TRUSTED` | `claude` in the folder: its trust prompt (R-602) |
+  | `RESOLVE_TIMEOUT` | `claude agents --cwd <folder>`: the agent view, where the unidentified job is |
+  | `DISPATCH_FAILED`, job `failed` right after start | `claude logs <id>`: the job's own output says why |
+
+  When the fix unblocks the very action that failed (only trust does), the placeholder **MUST NOT** ask
+  the user to come back and retry. It re-attempts the dispatch every 2 s while it waits, for at most
+  5 minutes. As soon as one succeeds it hands over to the session as usual and closes the helper
+  terminal. It stops early if the helper terminal closes, the tab closes, or the user selects *Stop
+  waiting*; it then shows the error again with the fix still on offer.
 - R-511 `claude daemon status` → `not running` with no expected jobs is **normal** ✅ (the supervisor
   self-exits when idle) and **MUST NOT** produce a warning.
 
@@ -906,6 +923,8 @@ had to cover for the earlier field-bearing format is simply gone (§4.2); what r
   interactive `claude` there — the CLI's own remedy — and **MUST NOT** grant the trust itself by
   writing Claude Code's configuration. The terminal it opens runs the resolved native executable with no
   arguments (R-610, R-620); the folder is the dispatch cwd, never a path parsed from CLI output.
+  Whether the prompt was accepted is learnt only by re-attempting the dispatch (R-504), never by
+  reading Claude Code's trust store: a refusal is a ~1 s exit that creates nothing.
 
 ### 8.2 Command construction
 
