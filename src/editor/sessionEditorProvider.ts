@@ -52,6 +52,13 @@ type PanelState = {
   disposed: boolean;
   /** The error on screen, kept so it can be shown again when a wait ends without success. */
   error?: SessionError;
+  /**
+   * The attempt in progress. One at a time per panel: two that both succeed would both reach
+   * `attachments.open` for the same job, and the second attach evicts the first.
+   */
+  attempt?: Promise<Outcome>;
+  /** From the Run click until the fix is done, its wait included, so a double-click runs it once. */
+  fixing?: boolean;
   /** Set while the panel waits for a remedy to take effect. */
   waiting?: { terminal: vscode.Terminal; stop(): void };
 };
@@ -88,7 +95,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
     panel.webview.onDidReceiveMessage((message: { type?: string }) => {
       switch (message?.type) {
         case 'retry':
-          void this.run(document, panel, token, state, { userAsked: true });
+          void this.attempt(document, panel, token, state, { userAsked: true });
           return;
         case 'runFix':
           void this.runFix(document, panel, token, state);
@@ -97,7 +104,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
           state.waiting?.terminal.show(false);
           return;
         case 'stopWaiting':
-          this.stopWaiting(panel, state);
+          void this.stopWaiting(panel, state);
           return;
         case 'openAsText':
           panel.dispose();
@@ -109,7 +116,30 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       }
     });
 
-    await this.run(document, panel, token, state, {});
+    await this.attempt(document, panel, token, state, {});
+  }
+
+  /**
+   * Starts an attempt, or joins the one already running (see `PanelState.attempt`). Every attempt goes
+   * through here, the first one included.
+   */
+  private attempt(
+    document: vscode.TextDocument,
+    panel: vscode.WebviewPanel,
+    token: vscode.CancellationToken,
+    state: PanelState,
+    options: RunOptions,
+  ): Promise<Outcome> {
+    if (state.attempt) {
+      return state.attempt;
+    }
+    const running = this.run(document, panel, token, state, options).finally(() => {
+      if (state.attempt === running) {
+        state.attempt = undefined;
+      }
+    });
+    state.attempt = running;
+    return running;
   }
 
   private async run(
@@ -170,7 +200,9 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       }
 
       const jobId = await this.dispatcher.ensureBound(entry, token);
-      if (token.isCancellationRequested) {
+      if (token.isCancellationRequested || state.disposed) {
+        // The tab closed while the job started. The binding is written, so the next open attaches;
+        // attaching now would bring back a tab the user just closed.
         return 'failed';
       }
 
@@ -220,7 +252,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
     const remedy = error.context.remedy;
     const fix = remedy
       ? {
-          explanation: remedyExplanation(remedy, remedyUnblocksRetry(remedy)),
+          explanation: remedyExplanation(remedy),
           command: await remedyCommandLine(this.cli, remedy),
           where: vscode.l10n.t('in {0}', remedy.cwd),
           label: vscode.l10n.t('Run in terminal'),
@@ -243,28 +275,27 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
     state: PanelState,
   ): Promise<void> {
     const remedy = state.error?.context.remedy;
-    if (!remedy || state.waiting) {
+    // `fixing` is set before the first await, so a double-click opens one terminal, not two.
+    if (!remedy || state.fixing || state.attempt) {
       return;
     }
-    const waits = remedyUnblocksRetry(remedy);
-
-    let terminal: vscode.Terminal;
+    state.fixing = true;
     try {
-      terminal = await openRemedyTerminal(
-        this.cli,
-        this.log,
-        remedy,
-        waits
-          ? vscode.l10n.t('Accept the trust prompt. The session opens by itself once the folder is trusted.')
-          : undefined,
-      );
-    } catch (error) {
-      await reportError(this.log, error, 'runRemedy');
-      return;
-    }
+      const waits = remedyUnblocksRetry(remedy);
+      let terminal: vscode.Terminal;
+      try {
+        terminal = await openRemedyTerminal(this.cli, this.log, remedy, { retriesByItself: waits });
+      } catch (error) {
+        // Not awaited: the notification stays up until dismissed, and Run must work again meanwhile.
+        void reportError(this.log, error, 'runRemedy');
+        return;
+      }
 
-    if (waits) {
-      await this.waitForTrust(document, panel, token, state, terminal, remedy.cwd);
+      if (waits) {
+        await this.waitForTrust(document, panel, token, state, terminal, remedy.cwd);
+      }
+    } finally {
+      state.fixing = false;
     }
   }
 
@@ -282,9 +313,18 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
     cwd: string,
   ): Promise<void> {
     let stopped = false;
-    const waiting = { terminal, stop: () => (stopped = true) };
+    // Ends the pause between attempts early, so stopping takes effect at once rather than up to an
+    // interval later, when the screen would already be offering Run again.
+    let wake = (): void => undefined;
+    const waiting = {
+      terminal,
+      stop: () => {
+        stopped = true;
+        wake();
+      },
+    };
     state.waiting = waiting;
-    void panel.webview.postMessage({
+    this.post(panel, {
       type: 'waiting',
       status: vscode.l10n.t('Waiting for you to accept the trust prompt in the terminal…'),
       detail: vscode.l10n.t('This session starts by itself once Claude Code trusts {0}.', cwd),
@@ -294,13 +334,19 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
     let note: string | undefined;
     try {
       for (;;) {
-        await sleep(WAIT_INTERVAL_MS);
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, WAIT_INTERVAL_MS);
+          wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
         if (stopped || state.disposed) {
           return;
         }
         // Read before the attempt: a terminal that ended earlier gets one last try, not a verdict.
         const terminalEnded = terminal.exitStatus !== undefined;
-        const outcome = await this.run(document, panel, token, state, { userAsked: true, quiet: true });
+        const outcome = await this.attempt(document, panel, token, state, { userAsked: true, quiet: true });
         if (outcome === 'opened') {
           // The helper did its one job. Left open it would be an idle interactive session that looks
           // like the user's own, so it goes — unless the user already closed it.
@@ -333,14 +379,28 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
     }
   }
 
-  private stopWaiting(panel: vscode.WebviewPanel, state: PanelState): void {
+  /**
+   * Stops re-attempting. An attempt already under way is let finish first: once the prompt has been
+   * accepted it may be the one that succeeds, and putting the error and its buttons back on screen
+   * underneath it would invite a second attempt that races it to attach.
+   */
+  private async stopWaiting(panel: vscode.WebviewPanel, state: PanelState): Promise<void> {
     if (!state.waiting) {
       return;
     }
     state.waiting.stop();
     state.waiting = undefined;
-    if (state.error) {
-      void this.showError(panel, state, state.error);
+
+    const running = state.attempt;
+    if (running) {
+      this.update(panel, { status: vscode.l10n.t('Finishing the current attempt…') });
+      if ((await running) !== 'blocked') {
+        // `opened` handed the tab over; `failed` already put its own error on screen.
+        return;
+      }
+    }
+    if (state.error && !state.disposed) {
+      await this.showError(panel, state, state.error);
     }
   }
 
@@ -357,8 +417,24 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
     }
   }
 
-  private update(panel: vscode.WebviewPanel, patch: { status: string; command: string }): void {
-    void panel.webview.postMessage({ type: 'status', ...patch });
+  /** A progress line. `command` replaces the command shown (empty hides it); undefined leaves it as is. */
+  private update(panel: vscode.WebviewPanel, patch: { status: string; command?: string }): void {
+    this.post(panel, { type: 'status', ...patch });
+  }
+
+  /**
+   * Every message to the placeholder goes through here. An attempt can outlive its tab — the user may
+   * close it mid-dispatch, or during a trust wait — and a disposed panel's `webview` throws. There is
+   * nobody left to tell, so the message is dropped.
+   */
+  private post(panel: vscode.WebviewPanel, message: Record<string, unknown>): void {
+    let webview: vscode.Webview;
+    try {
+      webview = panel.webview;
+    } catch {
+      return;
+    }
+    void webview.postMessage(message);
   }
 
   private fail(
@@ -376,7 +452,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       fix?: { explanation: string; command: string; where: string; label: string };
     } = {},
   ): void {
-    void panel.webview.postMessage({
+    this.post(panel, {
       type: 'error',
       message,
       detail: options.detail,
@@ -473,7 +549,10 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
   });
   $('fixRun').addEventListener('click', () => post('runFix'));
   $('showTerminal').addEventListener('click', () => post('showTerminal'));
-  $('stopWaiting').addEventListener('click', () => post('stopWaiting'));
+  $('stopWaiting').addEventListener('click', () => {
+    waitActions.hidden = true;
+    post('stopWaiting');
+  });
   openAsText.addEventListener('click', () => post('openAsText'));
   $('showOutput').addEventListener('click', () => post('showOutput'));
 
@@ -492,8 +571,10 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       showDetail('');
       actions.hidden = true;
       waitActions.hidden = true;
-      command.textContent = message.command || '';
-      command.hidden = !message.command;
+      if (message.command !== undefined) {
+        command.textContent = message.command;
+        command.hidden = !message.command;
+      }
       return;
     }
     if (message.type === 'waiting') {
@@ -532,10 +613,6 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
   });
 </script>`;
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function escapeHtml(text: string): string {

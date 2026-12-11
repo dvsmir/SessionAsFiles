@@ -34,17 +34,16 @@ export function remedyTitle(remedy: Remedy): string {
   }
 }
 
-/** One sentence above the command in the placeholder: what running it does for this error. */
-export function remedyExplanation(remedy: Remedy, retriesByItself: boolean): string {
+/**
+ * One sentence above the command in the placeholder: what running it does for this error. The
+ * placeholder always waits out the trust fix (`remedyUnblocksRetry`), so its sentence promises that.
+ */
+export function remedyExplanation(remedy: Remedy): string {
   switch (remedy.kind) {
     case 'trustFolder':
-      return retriesByItself
-        ? vscode.l10n.t(
-            'Claude Code asks once per folder before it works there. Run it here and accept its trust prompt: this session starts by itself as soon as the folder is trusted.',
-          )
-        : vscode.l10n.t(
-            'Claude Code asks once per folder before it works there. Run it here, accept its trust prompt, then try again.',
-          );
+      return vscode.l10n.t(
+        'Claude Code asks once per folder before it works there. Run it here and accept its trust prompt: this session starts by itself as soon as the folder is trusted.',
+      );
     case 'agentView':
       return vscode.l10n.t(
         'The agent view lists the background sessions in this folder, including one that started but was not matched to this file.',
@@ -67,13 +66,14 @@ export async function remedyCommandLine(cli: ClaudeCli, remedy: Remedy): Promise
 
 /**
  * Opens the remedy in a terminal in the panel area, so the editor tab that offered it stays in view.
- * `hint` is printed above the command's own output.
+ * `retriesByItself` says whether the caller re-attempts the failed action on its own (the placeholder
+ * does, a notification does not); the terminal's hint tells the user which.
  */
 export async function openRemedyTerminal(
   cli: ClaudeCli,
   log: Logger,
   remedy: Remedy,
-  hint?: string,
+  options: { retriesByItself: boolean },
 ): Promise<vscode.Terminal> {
   if (!(await isDirectory(remedy.cwd))) {
     throw new SessionError('CWD_INVALID', vscode.l10n.t('The folder {0} no longer exists.', remedy.cwd), remedy.cwd);
@@ -82,6 +82,7 @@ export async function openRemedyTerminal(
   const resolved = await cli.resolved();
   const args = remedyArgs(remedy);
   const banner = `\x1b[2m${renderCommand(resolved.found, args)}  (${remedy.cwd})\x1b[0m`;
+  const hint = terminalHint(remedy, options.retriesByItself);
   const terminal = vscode.window.createTerminal({
     name: terminalName(remedy),
     shellPath: resolved.executable,
@@ -92,6 +93,16 @@ export async function openRemedyTerminal(
   terminal.show(false);
   log.info(`remedy ${remedy.kind}: ${renderCommand(resolved.found, args)} in ${remedy.cwd}`);
   return terminal;
+}
+
+/** Printed above the command's own output: what to do in this terminal, and what happens after. */
+function terminalHint(remedy: Remedy, retriesByItself: boolean): string | undefined {
+  if (remedy.kind !== 'trustFolder') {
+    return undefined;
+  }
+  return retriesByItself
+    ? vscode.l10n.t('Accept the trust prompt. The session opens by itself once the folder is trusted.')
+    : vscode.l10n.t('Accept the trust prompt, then try again.');
 }
 
 function terminalName(remedy: Remedy): string {

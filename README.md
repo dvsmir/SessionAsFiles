@@ -159,16 +159,18 @@ Windows (the CLI runs `--exec` strings through it).
 
 **One-time setup: Claude Code must trust the test folder.** The CLI refuses `--bg` in a folder whose
 trust prompt was never accepted. Each run gets a fresh folder under `%TEMP%\session-files-it`
-(`$TMPDIR/session-files-it` elsewhere), and trust carries down into it, so trust that parent once:
+(`$TMPDIR/session-files-it` elsewhere), and trust carries down into it, so that parent needs trusting
+once. The runner checks this before it downloads VS Code. If the parent isn't trusted, the runner stops
+and prints the folder's full path with the commands to run:
 
 ```powershell
-cd "$env:TEMP\session-files-it"   # the runner creates it; or mkdir it first
-claude                            # accept the trust prompt, then /exit
+cd "C:\Users\<you>\AppData\Local\Temp\session-files-it"   # the path the runner prints
+claude                                                  # accept the trust prompt, then /exit
 ```
 
-The runner checks this before it downloads VS Code and prints the exact command if the folder is not
-trusted. To use another parent, set `SESSION_FILES_IT_ROOT` to a folder Claude Code already trusts that
-is not inside a git repository with an untrusted root.
+Use the path exactly as printed. `%TEMP%` can be an 8.3 short path (`C:\Users\FIRSTN~1\…`), while the
+runner always uses the full one. To use another parent, set `SESSION_FILES_IT_ROOT` to a folder Claude
+Code already trusts that is not inside a git repository with an untrusted root.
 
 The suite also checks the CLI's side of [issue #1](https://github.com/dvsmir/SessionAsFiles/issues/1).
 A fresh `git init` folder must be refused with a message the extension recognises, so a reworded

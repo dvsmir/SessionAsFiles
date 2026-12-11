@@ -9,6 +9,7 @@
 
 import * as assert from 'assert';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
@@ -53,6 +54,22 @@ suite('R-504: runnable fixes', () => {
     } finally {
       // Nothing was typed into it, so ending it here costs nothing and trusts nothing.
       terminal.dispose();
+    }
+  });
+
+  test('a fix for a folder outside the workspace is refused, as a dispatch there would be (R-105)', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'session-files-outside-'));
+    const name = `Claude Code: ${path.basename(outside)}`;
+    try {
+      // Not awaited: the refusal is reported in a notification, which stays up until dismissed.
+      void vscode.commands.executeCommand(RUN_REMEDY, { kind: 'trustFolder', cwd: outside });
+      // The accepted cases above find their terminal within milliseconds.
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      const opened = vscode.window.terminals.find((t) => t.name === name);
+      opened?.dispose();
+      assert.equal(opened, undefined, `an interactive claude was opened in ${outside}, outside the workspace`);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
     }
   });
 });
