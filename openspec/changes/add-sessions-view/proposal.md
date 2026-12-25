@@ -6,11 +6,12 @@ Sessions are visible only where their files are. A user with many sessions has t
 
 - A view in the Explorer lists all sessions of the workspace, grouped by state.
 - It also lists background sessions in the workspace that have no file, and can create a file for one.
+- Every row has a chat icon in the colour of its state.
 - The actions on a session are available from its row.
 - Sessions of other projects can be shown, read-only.
 - The status bar item opens this view instead of a pick.
 
-R-numbers: R-310, R-311, R-312, R-313, R-314 (new), R-320 (changed).
+R-numbers: R-310, R-311, R-312, R-313, R-314 (new), R-320, R-811 (changed).
 
 ## Capabilities
 
@@ -19,6 +20,7 @@ R-numbers: R-310, R-311, R-312, R-313, R-314 (new), R-320 (changed).
 
 ### Modified Capabilities
 - `status-bar`: selecting the item focuses the view
+- `status-polling`: the visible view needs a listing, also when no file has a session
 
 ## Impact
 

@@ -7,9 +7,9 @@ Two windows can open the same workspace. Today one window can end the other's vi
 - The question before taking a session over offers a read-only look first.
 - Starting a session for a file is guarded across windows, not only inside one.
 - Two files with the same session are marked, and the user can give one of them another session.
-- A view that was lost to another window is explained, if VS Code ever makes that detectable.
+- A view that was lost to another window is explained.
 
-R-numbers: R-113, R-161, R-163, R-165.
+R-numbers: R-113, R-161, R-163, R-164, R-165.
 
 ## Capabilities
 
@@ -24,4 +24,4 @@ None.
 
 ## Impact
 
-R-165 cannot be built on the stable VS Code API today: the message that Claude Code prints is in the terminal's output, which an extension cannot read (`docs/architecture.md` §7). Leave it out unless that has changed.
+The windows already leave each other notes about attached sessions (`src/attach/attachLocks.ts`), and the note of the window that took a session over says who has it now. So R-165 works between windows with this extension, without reading the terminal. A session that is attached in another program stays unnoticed, as today.

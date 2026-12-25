@@ -25,4 +25,4 @@ R-numbers: R-115, R-119, R-131, R-231, R-642, R-723, R-903, R-904.
 
 ## Impact
 
-The notification of R-131 must not appear when the window is closing.
+The notification of R-131 must not appear when the window is closing. Whether git tracks a file is known only to git, and starting must not run a program (R-811), so R-231 is checked when a session is opened or created.

@@ -85,7 +85,7 @@ settings or are derived from the file's *location* and *name*.
 | `--agent <s>` | `sessionFiles.defaults.agent` | |
 | `--add-dir <p>` | `sessionFiles.defaults.addDirs[]` | Repeatable; outside-workspace paths confirmed (R-623) |
 | `--settings <json>` | `sessionFiles.terminal.tui` | ✅ **S-11**. Takes settings **JSON inline**, not only a path. The extension emits exactly `{"tui":"fullscreen"}` or `{"tui":"default"}` from a closed enum — never interpolation (R-620a). Lands in `launch.args` **and** `respawnFlags`, so `respawn` keeps it |
-| `--resume <id>` | Recovery only | ✅ S-4. Pass the prompt **inline**; **never** `--fork-session` (no-op under `--bg`, I-10). Yields a new id → re-bind (I-9) |
+| `--resume <uuid>` | Recovery only | ✅ S-14. Needs no prompt. **Never** `--fork-session` (I-10). The id can stay the same or change (I-9) |
 | `--worktree [b]` | Setting, phase 4 | |
 | `--exec <cmd>` | — | ✅ **real but undocumented** (0 matches in `claude --help`). PTY-backed shell job, no transcript, **zero token cost** — the free stand-in for tests. See the two hazards below |
 
@@ -172,8 +172,8 @@ binding (R-222) and points at the recovery mechanism.
 | I-5 | Interactive (non-background) sessions cannot be attached; their `--json` rows carry no `id` | ✅ |
 | I-6 | Transcripts live at `~/.claude/projects/<mangled-cwd>/<conversation-uuid>.jsonl`. Mangling replaces path separators **and dots** with `-`: `C:\Users\Dmitriy.Smirnov\p` → `C--Users-Dmitriy-Smirnov-p` | ✅ **corrected in S-4** — a separators-only rule silently breaks for any dotted path segment (a `first.last` account name, a `.config` dir, a versioned folder). Implement as a character-class replacement, never a separator split |
 | I-8 | `claude rm <id>` destroys the **job dir and worktree only** — never the transcript. The `.jsonl` survives and may still *grow* afterwards (`stop` appends a shutdown record) | ✅ S-4 |
-| I-9 | `--resume` always yields a **new short id and new session UUID**, and writes a **new** transcript that *copies* prior records under the new `sessionId` (original message uuids/timestamps kept). The original file is never appended to, so resume is non-destructive and repeatable — but identity changes, so the session file **must be re-bound** | ✅ S-4 |
-| I-10 | `--fork-session` is a **no-op under `--bg`** — behaviour identical with and without it | ✅ S-4 |
+| I-9 | `--resume <uuid>` of a session that is **no longer listed** brings it back with the **same short id, UUID and conversation file**, without a prompt, and `respawn` keeps the conversation. While the session is still listed it starts a **copy** with a new id. An unknown UUID is **not** reported: exit 0 and an empty session. So check first that the conversation file exists, and write whatever id the listing shows into the file | ✅ **corrected in S-14** (2.1.358). On 2.1.234 a resume always gave a new id (S-4) |
+| I-10 | `--fork-session` is a **no-op under `--bg`** — behaviour identical with and without it | ✅ S-4 (2.1.234) |
 | I-11 | There is **no non-interactive way to prompt an existing job**: no `send`/`prompt`/`msg` surface. A prompt can only be supplied inline at dispatch; a promptless job parks at *"idle — send a prompt to start"* and is reachable only via `attach` | ✅ S-4 |
 | I-12 | **Two independent name stores.** `state.json`'s `name`/`nameSource` drives `agents --json`; the transcript's `custom-title`/`agent-name` records drive the `/resume` picker. Dispatch-time `--name` writes both; the SDK's `renameSession` writes only the latter | ✅ S-8 |
 | I-7 | A session that has never been prompted has **no** transcript file | ✅ |
@@ -326,6 +326,8 @@ sense this document means — and each one could stop being true on a VS Code up
 | V-9 | `TerminalExitStatus.reason` is not an intent signal | ✅ **S-2/S-3**: `3` (`User`) observed for a self-exiting process, a Ctrl+Z detach and an eviction alike. Only `1` (`Shutdown`) is unambiguous — the window is closing (R-132a) |
 | V-10 | When the pty host has lost a persistent terminal, VS Code puts a **default-profile shell** in its editor tab, in the same group and at the same index. By extension activation it has already renamed itself, so `Terminal.name` no longer matches | ✅ **S-12** (1.151.1): hard-killed window, relaunched; log says `Could not find pty N on pty host` |
 | V-11 | `Terminal.shellIntegration` is defined on a *live* restored `claude attach` terminal, and `state.isInteractedWith` is `true` on every restored terminal before any input. Neither says anything about what runs there | ✅ **S-12** (1.151.1) |
+| V-12 | A `FileDecorationProvider` is asked about terminal tabs in the editor area, as `vscode-terminal:/<workspace id>/<number>`, and its badge and colour appear in the tab and update live. The number is not in the API, and starts again at 1 after a reload | ✅ **S-16** (1.151.1), undocumented |
+| V-13 | When two providers decorate one file, both badges are shown and the provider registered **last** decides the name colour | ✅ **S-16** (1.151.1), undocumented |
 
 V-3 and V-4 together are the load-bearing negative result: they eliminate both surfaces a naive
 implementation would use to recognise its own restored attachment, leaving `Terminal.name` (V-5) as the
@@ -338,11 +340,11 @@ keeps working; the risk runs the other way, if terminal *names* ever stop surviv
 
 | Command | Status | Observed behaviour |
 | --- | --- | --- |
-| `claude attach <id>` | ✅ | Fullscreen TUI in the current terminal; `No job matching '<id>'` on a bad id |
+| `claude attach <id>` | ✅ | Fullscreen TUI in the current terminal; exit 1 and `No session matching '<id>'` on a bad id (2.1.358, S-14; before: `No job matching`) |
 | `claude logs <id>` | ✅ **S-7** | **768–812 ms per row** (median) vs 436 ms for one `agents --json` covering *all* rows, and the 693 ms floor is process startup — so concurrency just becomes 20 simultaneous Node spawns. **No flags at all** (no tail/lines/follow). Output is raw PTY bytes: up to ~295 KB of ANSI TUI repaint, growing ≈24 KB/min with session age even when idle. Viable for an explicit user-invoked "Peek logs", **not** for a polled row detail |
 | — "job not found" | ✅ **corrected in S-7** | **Time-dependent retention, not `--exec`-specific.** The *same id* returned exit 0 ~2 min after `done` and exit 1 by ~11 min; a stopped job failed within ~1 min; an `--exec` job left `blocked` was still readable after 12 min. Agent jobs are equally affected. Exact window ⚠️ UNDETERMINED (bounded 2–11 min). Always an explanation, never an error |
 | `claude stop <id>` | ✅ | Stops the job; the conversation is kept 📄 |
-| `claude rm <id>` | ✅ | Removes the job **and its worktree** 📄 — destructive, not used by the extension yet (`openspec/changes/complete-recovery`) |
+| `claude rm <id>` | ✅ | Removes the job **and its worktree**, also when it is still running; the conversation stays (S-14). "If it's safe": unpushed commits or a worktree that cannot be deleted need `--discard-unpushed` / `--force-remove-worktree` 📄, which the extension must not pass by itself. Not used yet (`openspec/changes/complete-recovery`) |
 | `claude respawn <id>` | ✅ **S-5** | **Identity-preserving and flag-faithful.** Returns the **same short id**; `sessionId`, `daemonShort`, `createdAt`, `linkScanPath`, `name`, `intent` and all recorded flags unchanged; **continues the same transcript** (14→15 lines). `respawnFlags` is a real key holding **normalised** tokens (`--name`, `--effort`, `--permission-mode`, `--model`), not argv order. Empty only for `template: "exec"` jobs — a path the extension never takes. So **Restart = `respawn`**, never `rm` + re-dispatch. Exception: a job created via `--resume` records neither `--resume` nor its prompt, so respawning it silently starts it unresumed |
 | `claude agents` | ✅ | The TUI agent view; we link to it, never scrape it |
 | `claude doctor` | ✅ | Offered in error flows |
@@ -400,7 +402,8 @@ No version-string parsing (R-714). One probe at first need, cached per resolved 
 | A parsed row has `id` + `state` (when any background job exists) | Row shape as contracted (§5) |
 | `settings.json.disableAgentView` / `CLAUDE_CODE_DISABLE_AGENT_VIEW` / managed policy 📄 | Not set → background sessions available |
 
-Failure → `CLI_TOO_OLD` or `AGENT_VIEW_DISABLED`, naming the missing capability. The extension stays
+Failure → `CLI_TOO_OLD` or `AGENT_VIEW_DISABLED`, naming the missing capability. When it is switched off, the CLI
+says so: `'claude agents --json' is disabled by CLAUDE_CODE_DISABLE_AGENT_VIEW.`, exit 1 ✅ (S-14). The extension stays
 loaded and files remain openable as text (R-500).
 
 **Two probes that CANNOT work, both verified — this is the section's most important content:**
@@ -439,6 +442,7 @@ run 2026-09-14 during M1, when the renderer question arrived.
 | S-11 | Can a dispatched session get `tui: fullscreen` **without** touching the user’s settings file? | ✅ **Resolved** — `--bg --settings '{"tui":"fullscreen"}'` is accepted, reaches `launch.args`, and is recorded in `respawnFlags` so Restart preserves it; nothing in the CLI's renderer resolution order suppresses fullscreen for a background worker. ⚠️ The *visual* confirmation is manual — `claude logs` returns a normalised snapshot, so no headless probe can tell the renderers apart | R-125, R-125, R-620a · §3 |
 | S-12 | What does a lost attach terminal look like after a restart, and can it be recognised? | ✅ **Resolved** — a renamed default shell, recognisable only by tab position | R-134, R-134c, R-134d · §6.1 (V-10, V-11) |
 | S-13 | Can a Docker sandbox host background sessions? | ⚠️ **Partly** — all commands work, but the sandbox stops 30 s after its last client. Conversations survive that; a running turn does not | Spec R-650…R-659 |
+| S-14 | Is what S-4 found about resuming still true? | ✅ **Resolved** — no: same id, no prompt needed, and a restart keeps the conversation | R-150 · §3, §4 (I-9), §7 |
 
 Two questions remain open **by observation, not by omission**, and are marked ⚠️ UNDETERMINED at every
 point they touch: the `claude logs` retention window (§7) and the predicate gating which completed rows

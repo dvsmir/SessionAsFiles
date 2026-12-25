@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: R-310 Sessions grouped by state
-The view SHALL group sessions by state in the order needs input, working, idle, done, failed, stopped, files without a session. `sessionFiles.tree.enabled` turns the view off.
+The view SHALL group sessions by state in the order needs input, working, idle, done, failed, stopped, not found, files that never started. `sessionFiles.tree.enabled` turns the view off. The view is there once the extension has started, which it does not do for the view alone (R-810).
 
 #### Scenario: Question on top
 - **WHEN** one session needs input and five are idle
@@ -13,6 +13,13 @@ A row SHALL show the name, the age, the working directory relative to the worksp
 #### Scenario: No detail
 - **WHEN** the record of a job cannot be read
 - **THEN** the row shows everything else
+
+### Requirement: R-311 The icon shows the state
+Every row SHALL have a chat icon in the colour of its state, matching the dots in the Explorer (R-300): yellow for needs input, blue for working, green for finished, red for failed, and a muted colour for the others. Unlike a dot in the Explorer, the colour stays when the user has looked.
+
+#### Scenario: Session asks something
+- **WHEN** a session goes from working to needs input
+- **THEN** its icon changes from blue to yellow and the row moves to that group
 
 ### Requirement: R-312 Sessions without a file
 The view SHALL list background sessions that work inside the workspace and have no session file, and offer **Import Session to File…**, which creates a file bound to the session.

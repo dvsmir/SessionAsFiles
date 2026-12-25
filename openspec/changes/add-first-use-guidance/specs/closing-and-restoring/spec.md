@@ -7,6 +7,10 @@ When a user closes the tab of a running session for the first time in a workspac
 - **WHEN** a user closes the tab of `fix-auth` for the first time
 - **THEN** a notification says that `fix-auth` is still running in the background
 
+#### Scenario: Session in a sandbox
+- **WHEN** the first closed tab belongs to a session in a Docker sandbox
+- **THEN** the notification says that it goes on while VS Code is open
+
 #### Scenario: Later
 - **WHEN** the user closes another tab in the same workspace
 - **THEN** nothing appears

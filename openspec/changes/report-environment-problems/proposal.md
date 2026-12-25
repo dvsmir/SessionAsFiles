@@ -27,4 +27,4 @@ None.
 
 ## Impact
 
-The codes `CLI_TOO_OLD`, `SUPERVISOR_UNREACHABLE` and `SUPERVISOR_ENV_STALE` exist and are never used. `ClaudeCli.probe` runs only for the diagnostics. The environment given to a program does not reach a background session (S-6), so R-702 is only about the commands themselves.
+Settings that point Claude Code to another folder (`CLAUDE_CONFIG_DIR` in `terminal.integrated.env`) reach only the attached terminal today, so the extension then lists the sessions of one supervisor and attaches to another. The codes `CLI_TOO_OLD`, `SUPERVISOR_UNREACHABLE` and `SUPERVISOR_ENV_STALE` exist and are never used. `ClaudeCli.probe` runs only for the diagnostics. The environment given to a program does not reach a background session (S-6), so R-702 is only about the commands themselves.
