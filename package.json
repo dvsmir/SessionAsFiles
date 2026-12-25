@@ -2,7 +2,7 @@
   "name": "session-files",
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "license": "MIT",
   "publisher": "session-files",
   "private": true,
@@ -165,6 +165,12 @@
         "icon": "$(new-file)"
       },
       {
+        "command": "sessionFiles.toggleSessionOrder",
+        "title": "%cmd.toggleSessionOrder%",
+        "category": "%category%",
+        "icon": "$(sort-precedence)"
+      },
+      {
         "command": "sessionFiles.daemonStatus",
         "title": "%cmd.daemonStatus%",
         "category": "%category%"
@@ -289,6 +295,10 @@
         {
           "command": "sessionFiles.showSessions",
           "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.toggleSessionOrder",
+          "when": "!sessionFiles.untrusted"
         }
       ],
       "view/item/context": [
@@ -361,6 +371,13 @@
           "command": "sessionFiles.deleteSession",
           "when": "view == sessionFiles.sessions && viewItem =~ /\\bfile\\b/",
           "group": "5_delete@1"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "sessionFiles.toggleSessionOrder",
+          "when": "view == sessionFiles.sessions",
+          "group": "navigation"
         }
       ]
     },
@@ -536,6 +553,20 @@
           "default": true,
           "scope": "window",
           "markdownDescription": "%config.tree.enabled%"
+        },
+        "sessionFiles.tree.sortBy": {
+          "type": "string",
+          "enum": [
+            "recent",
+            "name"
+          ],
+          "enumDescriptions": [
+            "%config.tree.sortBy.recent%",
+            "%config.tree.sortBy.name%"
+          ],
+          "default": "recent",
+          "scope": "window",
+          "markdownDescription": "%config.tree.sortBy%"
         },
         "sessionFiles.tree.showOtherProjects": {
           "type": "boolean",

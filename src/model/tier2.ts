@@ -1,7 +1,7 @@
 /**
- * Tier 2: files under `~/.claude`. Allowed for exactly four things (cli-contract §8, R-711):
- * triggering a poll, enriching a tooltip, answering "does a transcript exist yet?", and recovering a
- * dangling UUID. Never for displayed state, never for identity. Every read fails soft — a missing or
+ * Tier 2: files under `~/.claude`. Allowed for exactly five things (cli-contract §8, R-711):
+ * triggering a poll, enriching a tooltip, answering "does a transcript exist yet?", recovering a
+ * dangling UUID, and telling when a state began (R-311). Never for displayed state, never for identity. Every read fails soft — a missing or
  * malformed file degrades to "no extra information", never to an error.
  */
 
@@ -9,7 +9,8 @@ import * as fs from 'fs/promises';
 import * as nodeFs from 'fs';
 import * as os from 'os';
 
-import { claudeConfigDir, jobStatePath, jobsDir, transcriptPath } from '../core/claudePaths';
+import { claudeConfigDir, jobStatePath, jobsDir, jobTimelinePath, transcriptPath } from '../core/claudePaths';
+import { lastRun, parseTime, type JobTimes, type Run } from '../core/lastChange';
 import type { Logger } from '../log';
 
 export type JobStateFile = {
@@ -21,10 +22,17 @@ export type JobStateFile = {
   detail?: string;
   sessionId?: string;
   updatedAt?: number;
+  /** Set while the job has ended or was stopped (S-18). */
+  endedAt?: number;
 };
+
+/** More than any run of steps seen so far. */
+const TIMELINE_TAIL = 64 * 1024;
 
 export class Tier2 {
   readonly configDir: string;
+  /** The timelines read so far. They only grow, so the size tells whether there is something new. */
+  private readonly runs = new Map<string, { size: number; run?: Run }>();
 
   constructor(private readonly log: Logger, env: NodeJS.ProcessEnv = process.env, home = os.homedir()) {
     this.configDir = claudeConfigDir(env, home);
@@ -51,10 +59,39 @@ export class Tier2 {
         turnEnded: value.needsAsk != null,
         detail: text('detail') ?? text('summary') ?? text('lastMessage'),
         sessionId: text('sessionId') ?? text('conversationId'),
-        updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : undefined,
+        updatedAt: parseTime(value.updatedAt),
+        endedAt: parseTime(value.lastTerminalAt),
       };
     } catch {
       return undefined;
+    }
+  }
+
+  /** The record of a job, with the times that tell when its state last changed (R-311). */
+  async jobRecord(jobId: string): Promise<{ record?: JobStateFile; times: JobTimes }> {
+    const [record, run] = await Promise.all([this.jobState(jobId), this.timelineRun(jobId)]);
+    return { record, times: { endedAt: record?.endedAt, updatedAt: record?.updatedAt, run } };
+  }
+
+  private async timelineRun(jobId: string): Promise<Run | undefined> {
+    let file: fs.FileHandle | undefined;
+    try {
+      file = await fs.open(jobTimelinePath(this.configDir, jobId), 'r');
+      const { size } = await file.stat();
+      const known = this.runs.get(jobId);
+      if (known?.size === size) {
+        return known.run;
+      }
+      const length = Math.min(size, TIMELINE_TAIL);
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, size - length);
+      const run = lastRun(buffer.toString('utf8', 0, bytesRead));
+      this.runs.set(jobId, { size, run });
+      return run;
+    } catch {
+      // A shell job has none.
+      return undefined;
+    } finally {
+      await file?.close().catch(() => undefined);
     }
   }
 

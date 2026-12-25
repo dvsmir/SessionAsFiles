@@ -119,9 +119,15 @@ test('rows read from a sandbox carry its name, host paths and their details', ()
     'box',
     WINDOWS,
     `${listing}\n\n#session-files-details\n` +
-      '{"id":"deadbeef","needs":"Tea or coffee?","turnEnded":true,"detail":null,"interrupted":false}\n' +
-      'garbage\n{"id":"cafebabe","needs":null,"detail":"","interrupted":true}\n',
+      '{"id":"deadbeef","needs":"Tea or coffee?","turnEnded":true,"detail":null,"interrupted":false,"ended":null,"updated":"2026-12-25T10:00:05.000Z"}\n' +
+      'garbage\n{"id":"cafebabe","needs":null,"detail":"","interrupted":true}\n' +
+      '\n#session-files-timelines\n{"id":"deadbeef","at":"2026-12-25T10:00:01.000Z","state":"working"}\n' +
+      '{"id":"deadbeef","at":"2026-12-25T10:00:02.000Z","state":"blocked"}\n' +
+      '{"id":"0badcafe","at":"2026-12-25T11:00:00.000Z","state":"done"}\n',
   );
+  const at = Date.parse('2026-12-25T10:00:02.000Z');
+  assert.deepEqual(rows[0]?.times, { endedAt: undefined, updatedAt: at + 3_000, run: { state: 'blocked', since: at, at } });
+  assert.equal(rows[1]?.times?.run, undefined);
   assert.equal(rows[0]?.id, 'box/deadbeef');
   assert.equal(rows[0]?.cwd, 'D:\\Projects\\App');
   assert.equal(rows[0]?.needs, 'Tea or coffee?');

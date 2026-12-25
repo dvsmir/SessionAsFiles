@@ -1,5 +1,5 @@
 /**
- * The sessions view in a real window (R-310…R-314, R-320, R-803, R-811, R-613).
+ * The sessions view in a real window (R-310…R-315, R-320, R-803, R-811, R-613).
  *
  * The first suite runs against a stand-in for Claude Code that notes how it was called and prints a prepared
  * listing: only that way every state can be shown, and the calls counted. The second imports a real job.
@@ -14,7 +14,7 @@ import * as vscode from 'vscode';
 
 import type { TestApi } from '../../extension';
 import type { AgentRow } from '../../core/rows';
-import type { GroupNode, SessionNode, SessionTree } from '../../ui/sessionTree';
+import type { SessionNode, SessionTree } from '../../ui/sessionTree';
 import { delay, EXTENSION_ID, removeJobs, startJobWithoutFile, waitFor, workspaceRoot } from './support';
 
 const window = vscode.window as unknown as Record<string, unknown>;
@@ -30,17 +30,12 @@ async function sessionTree(): Promise<SessionTree> {
   return waitFor('the view to be created', () => api.sessionTree);
 }
 
-function drawn(tree: SessionTree): { group: string; names: string[] }[] {
-  return (tree.getChildren() as GroupNode[]).map((node) => ({
-    group: node.group.id,
-    names: (tree.getChildren(node) as SessionNode[]).map(({ session }) => session.name),
-  }));
+function drawn(tree: SessionTree): string[] {
+  return tree.getChildren().map(({ session }) => session.name);
 }
 
 function find(tree: SessionTree, name: string): SessionNode | undefined {
-  return (tree.getChildren() as GroupNode[])
-    .flatMap((node) => tree.getChildren(node) as SessionNode[])
-    .find(({ session }) => session.name === name);
+  return tree.getChildren().find(({ session }) => session.name === name);
 }
 
 suite('the sessions view', () => {
@@ -96,7 +91,7 @@ process.stdout.write(args[0] === 'agents' ? fs.readFileSync(path.join(__dirname,
   });
 
   suiteTeardown(async () => {
-    for (const key of ['executablePath', 'logLevel', 'tree.enabled', 'tree.showOtherProjects']) {
+    for (const key of ['executablePath', 'logLevel', 'tree.enabled', 'tree.sortBy', 'tree.showOtherProjects']) {
       await update(key, undefined);
     }
     for (const file of await vscode.workspace.findFiles('*.session')) {
@@ -128,11 +123,11 @@ process.stdout.write(args[0] === 'agents' ? fs.readFileSync(path.join(__dirname,
     assert.deepEqual([...new Set(calls().slice(before))], [LISTING]);
   });
 
-  test('rows, groups and texts (R-310, R-311, R-312)', async () => {
+  test('rows, order and texts (R-310, R-311, R-312)', async () => {
     list([
-      row('aaaaaaa1', 'from-terminal', 'working', { cwd: path.join(root, 'src') }),
+      row('aaaaaaa1', 'from-terminal', 'working', { cwd: path.join(root, 'src'), startedAt: started - 3_600_000 }),
       row('aaaaaaa2', 'asks', 'blocked', { status: 'waiting', waitingFor: 'permission prompt' }),
-      row('aaaaaaa3', 'x', 'done'),
+      row('aaaaaaa3', 'x', 'done', { startedAt: started + 3_600_000, cwd: path.join(root, 'src') }),
       row('aaaaaaa4', 'x', 'failed'),
       row('aaaaaaa5', 'elsewhere', 'working', { cwd: path.dirname(path.dirname(root)) }),
     ]);
@@ -141,14 +136,8 @@ process.stdout.write(args[0] === 'agents' ? fs.readFileSync(path.join(__dirname,
     bind('broken', 'aaaaaaa4\n');
     bind('lost', 'aaaaaaa9\n');
     await poll();
-    const expected = [
-      { group: 'needs-input', names: ['question'] },
-      { group: 'working', names: ['from-terminal'] },
-      { group: 'done', names: ['finished'] },
-      { group: 'failed', names: ['broken'] },
-      { group: 'dangling', names: ['lost'] },
-      { group: 'unbound', names: ['never'] },
-    ];
+    // Nothing is recorded for these jobs, so the time is that of their start.
+    const expected = ['finished', 'broken', 'question', 'from-terminal', 'lost', 'never'];
     await waitFor(
       'all rows',
       () => JSON.stringify(drawn(tree)) === JSON.stringify(expected),
@@ -157,19 +146,24 @@ process.stdout.write(args[0] === 'agents' ? fs.readFileSync(path.join(__dirname,
     const question = tree.getTreeItem(find(tree, 'question') as SessionNode);
     assert.equal(question.id, vscode.Uri.file(path.join(root, 'question.session')).toString());
     assert.deepEqual(question.iconPath, new vscode.ThemeIcon('comment-discussion', new vscode.ThemeColor('charts.yellow')));
-    assert.match(question.accessibilityInformation?.label ?? '', /^question, needs input, started 3 hours ago/);
+    assert.match(question.accessibilityInformation?.label ?? '', /^question, needs input, changed 3 hours ago$/);
 
     const orphan = tree.getTreeItem(find(tree, 'from-terminal') as SessionNode);
     assert.equal(orphan.id, 'job:aaaaaaa1');
-    assert.equal(orphan.description, 'no file · 3 h · src');
+    assert.equal(orphan.description, 'src · 4 h');
     assert.equal(orphan.command, undefined);
+    assert.match(String(orphan.tooltip), /no session file/);
+    // The folder is that of the file. That the session works in another one is in the tooltip.
+    const finished = tree.getTreeItem(find(tree, 'finished') as SessionNode);
+    assert.equal(finished.description, '2 h');
+    assert.match(String(finished.tooltip), /works in .*src/);
   });
 
   test('sessions of other projects only when asked for (R-314)', async () => {
     assert.equal(find(tree, 'elsewhere'), undefined);
     await update('tree.showOtherProjects', true);
     const node = await waitFor('the other project', () => find(tree, 'elsewhere'));
-    assert.deepEqual(drawn(tree).at(-1), { group: 'other-projects', names: ['elsewhere'] });
+    assert.equal(node.session.folder?.toLowerCase(), path.dirname(path.dirname(root)).toLowerCase());
 
     await vscode.commands.executeCommand('sessionFiles.stop', node);
     assert.equal(errors.length, 1);
@@ -206,6 +200,44 @@ process.stdout.write(args[0] === 'agents' ? fs.readFileSync(path.join(__dirname,
       }
     }
     assert.deepEqual(calls().filter((call) => call !== LISTING), before);
+  });
+
+  test('the button switches the order, and the setting keeps it (R-310)', async () => {
+    await vscode.commands.executeCommand('sessionFiles.toggleSessionOrder');
+    assert.equal(settings().get('tree.sortBy'), 'name');
+    await waitFor('the alphabetical order', () => tree.view.description === 'A–Z' && drawn(tree)[0] === 'broken');
+    const names = drawn(tree);
+    assert.deepEqual(names, [...names].sort());
+    await vscode.commands.executeCommand('sessionFiles.toggleSessionOrder');
+    await waitFor('the latest change first', () => tree.view.description === undefined && drawn(tree)[0] === 'finished');
+  });
+
+  test('the number of waiting sessions is right while the view is hidden (R-315, R-803)', async () => {
+    const waiting = { status: 'waiting', waitingFor: 'input needed' };
+    const others = [row('aaaaaaa3', 'x', 'done'), row('aaaaaaa5', 'elsewhere', 'blocked', { ...waiting, cwd: path.dirname(path.dirname(root)) })];
+    await vscode.commands.executeCommand('workbench.view.scm');
+    await waitFor('the view to be hidden', () => !tree.visible);
+    const shows = async (title: string, badge: number | undefined): Promise<void> => {
+      const before = calls().length;
+      await poll();
+      await waitFor(`the title "${title}"`, () => tree.view.title === title).catch(() => assert.equal(tree.view.title, title));
+      assert.equal(tree.view.badge?.value, badge);
+      assert.deepEqual([...new Set(calls().slice(before))], [LISTING]);
+    };
+    // One with a file and one without.
+    list([row('aaaaaaa1', 'from-terminal', 'blocked', waiting), row('aaaaaaa2', 'asks', 'blocked', waiting), ...others]);
+    await shows('Sessions (🟡 2)', 2);
+    assert.equal(tree.view.badge?.tooltip, '2 sessions of this workspace need input');
+    // Looking at a session is not an answer.
+    await vscode.commands.executeCommand('sessionFiles.peekLogs', vscode.Uri.file(path.join(root, 'question.session')));
+    await delay(300);
+    assert.equal(tree.view.badge?.value, 2);
+    list([row('aaaaaaa1', 'from-terminal', 'done'), row('aaaaaaa2', 'asks', 'blocked', waiting), ...others]);
+    await shows('Sessions (🟡 1)', 1);
+    list([row('aaaaaaa1', 'from-terminal', 'done'), row('aaaaaaa2', 'asks', 'working'), ...others]);
+    await shows('Sessions', undefined);
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await show();
   });
 
   test('one listing per poll, however many rows there are (R-803)', async () => {

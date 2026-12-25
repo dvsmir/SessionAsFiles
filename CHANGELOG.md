@@ -6,6 +6,21 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-25
+
+### Added
+
+- The title of the Sessions view says how many sessions need input, for example **Sessions (🟡 1)**, also while the
+  view is collapsed. The icon of the Explorer has the same number.
+- A button in the title switches between the latest change first and alphabetical order (`sessionFiles.tree.sortBy`).
+- With `sessionFiles.decorations.style` set to `symbols`, the icons in the view differ in shape, not only in colour.
+
+### Changed
+
+- The Sessions view is one list without groups, the latest change of state first.
+- A row shows only the icon, the name, the folder and the time since the last change of state. The time was that since
+  the start before. What the session asks or does, and that it has no file, is in the tooltip.
+
 ## [0.4.1] — 2026-12-25
 
 ### Fixed

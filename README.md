@@ -118,15 +118,20 @@ Not in M1 (M2 and later): sending a first prompt from the file, worktrees, `--re
 
 ## The Sessions view
 
-The Explorer has a **Sessions** view with all sessions of the workspace, grouped by state, the ones that need
-you first. The chat icon has the colour of the state, and keeps it after you have looked. Beside the name are
-the age, the folder and what Claude Code says about the work.
+The Explorer has a **Sessions** view with all sessions of the workspace. The one whose state changed last comes
+first; the button in the title switches to alphabetical order. A row has a chat icon in the colour of the state, which
+stays after you have looked, the name, the folder, and the time since the last change. Point at it for the rest, such
+as the question.
 
-![The Sessions view: one session asks, two work, one is done, one failed](docs/images/sessions-view.png)
+**Sessions (🟡 1)** says how many sessions need input, also while the view is collapsed. The icon of the Explorer has
+the same number.
+
+![The Sessions view: one session asks, two work, others are done, failed and stopped](docs/images/sessions-view.png)
 
 - Select a session to open it. Its context menu has the other actions.
-- **no file** marks a session that was started elsewhere, for example with `claude --bg` in a terminal. **Import
-  Session to File…** creates a `.session` file for it in the folder where it works.
+- To have it above Outline, drag its title there. VS Code keeps the place for all windows of the profile.
+- Sessions without a file are listed too, for example one started with `claude --bg` in a terminal. **Import Session
+  to File…** creates a `.session` file for it in the folder where it works.
 - The view appears once the extension has started: at once in a workspace with a `.session` file, otherwise after
   the first command, such as **Session: New Session in Folder…**.
 - A session in a Docker sandbox is listed only when a session file uses that sandbox.
@@ -165,6 +170,7 @@ interrupted has to be asked for again.
 | `sessionFiles.decorations.style` | `dots` | `symbols` shows `!`, `✕`, `✓` and `●` instead of coloured dots, for people who cannot tell the dots apart. The pink is the theme colour `sessionFiles.needsInputForeground`, which `workbench.colorCustomizations` can change. |
 | `sessionFiles.notifications` | `needsInput` | Toast when a session asks something. `all` adds finished and failed; `none` leaves it to the badges. |
 | `sessionFiles.tree.enabled` | `true` | The Sessions view. Without it, a click on the status bar item opens a list to pick from. |
+| `sessionFiles.tree.sortBy` | `recent` | `recent`: the latest change of state first. `name`: alphabetical. |
 | `sessionFiles.tree.showOtherProjects` | `false` | Also list the background sessions of other projects, read-only. |
 | `sessionFiles.statusBar.enabled` | `true` | The `$(sparkle) 3 · $(sync~spin) 2 · 1!` item. Hidden when no session file is bound. |
 | `sessionFiles.poll.activeIntervalMs` | `4000` | One `claude agents --json --all` per tick, never one per session. Clamped to ≥ 2000 ms. |

@@ -220,6 +220,10 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
       void vscode.window.setStatusBarMessage(vscode.l10n.t('Copied {0}', uuid), 3000);
     }),
 
+    register('sessionFiles.toggleSessionOrder', async () => {
+      await config.setTreeSortBy(config.treeSortBy() === 'recent' ? 'name' : 'recent');
+    }),
+
     // Only from a row of the sessions view (R-312).
     register('sessionFiles.importSession', async (arg) => {
       if (!isSessionNode(arg)) {

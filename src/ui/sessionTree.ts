@@ -1,42 +1,38 @@
 /**
- * The sessions view (R-310…R-314): draws what `core/sessionTree` makes of the registry.
+ * The sessions view (R-310…R-315): draws what `core/sessionTree` makes of the registry.
  *
- * It asks Claude Code for nothing itself. One listing per poll feeds it, and the line of detail comes from
- * the record Claude Code keeps of each job, read from disk only while the view is visible (R-803).
+ * It asks Claude Code for nothing itself. One listing per poll feeds it, and the time and the detail of a
+ * row come from the record Claude Code keeps of each job, read from disk only while the view is visible
+ * (R-803). The number of sessions that need input is kept up to date also while it is not.
  */
 
+import * as path from 'path';
 import * as vscode from 'vscode';
 
 import type { AttachmentManager } from '../attach/attachmentManager';
 import { config } from '../config';
 import { mapLimited } from '../core/limit';
-import type { AgentRow } from '../core/rows';
+import { samePath, type AgentRow } from '../core/rows';
 import {
   ageOf,
-  buildTree,
   contextWords,
   detailLine,
-  groupSaysState,
   relativeFolder,
+  sortSessions,
   treeColor,
-  type GroupId,
-  type TreeGroup,
+  treeIcon,
+  viewTitle,
   type TreeSession,
   type WorkspaceRoot,
 } from '../core/sessionTree';
 import { describe, type Logger } from '../log';
-import type { SessionEntry, SessionRegistry } from '../model/registry';
-import type { Tier2 } from '../model/tier2';
+import { READS, type SessionEntry, type SessionRegistry } from '../model/registry';
 import { stateLabel } from './decorations';
 
 export const SESSIONS_VIEW = 'sessionFiles.sessions';
 
-export type GroupNode = { kind: 'group'; group: TreeGroup };
 export type SessionNode = { kind: 'session'; session: TreeSession; uri?: vscode.Uri };
-type Node = GroupNode | SessionNode;
 
-/** Files read at the same time. */
-const READS = 8;
 /** One poll reports the changed files, the listing and the attachments separately. */
 const COALESCE_MS = 50;
 
@@ -44,13 +40,13 @@ export function isSessionNode(arg: unknown): arg is SessionNode {
   return typeof arg === 'object' && arg !== null && (arg as Partial<SessionNode>).kind === 'session';
 }
 
-export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
-  private readonly view: vscode.TreeView<Node>;
+export class SessionTree implements vscode.TreeDataProvider<SessionNode>, vscode.Disposable {
+  /** Also what the integration tests read: VS Code does not tell what it shows. */
+  readonly view: vscode.TreeView<SessionNode>;
   private readonly changed = new vscode.EventEmitter<undefined>();
   private readonly shown = new vscode.EventEmitter<void>();
   private readonly disposables: vscode.Disposable[] = [];
-  private groups: GroupNode[] = [];
-  private children = new Map<GroupId, SessionNode[]>();
+  private rows: SessionNode[] = [];
   private drawn = '';
   private timer: NodeJS.Timeout | undefined;
   private building = false;
@@ -64,7 +60,6 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.Dispos
     private readonly log: Logger,
     private readonly registry: SessionRegistry,
     private readonly attachments: AttachmentManager,
-    private readonly tier2: Tier2,
   ) {
     this.view = vscode.window.createTreeView(SESSIONS_VIEW, { treeDataProvider: this });
     this.disposables.push(
@@ -87,11 +82,8 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.Dispos
     return this.view.visible;
   }
 
-  /** Draws again soon. A hidden view does no work: it is drawn when it is shown. */
+  /** Draws again soon. While the view is hidden that is only the number of waiting sessions. */
   refresh(): void {
-    if (!this.view.visible) {
-      return;
-    }
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.rebuild(), COALESCE_MS);
   }
@@ -103,23 +95,9 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.Dispos
     }
     this.building = true;
     try {
-      const nodes = await this.nodes();
-      const uris = new Map(nodes.map((node) => [node.session.key, node.uri]));
-      const groups = buildTree(nodes.map((node) => node.session));
-      this.groups = groups.map((group) => ({ kind: 'group', group }));
-      this.children = new Map(
-        groups.map((group) => [
-          group.id,
-          group.sessions.map((session) => ({ kind: 'session', session, uri: uris.get(session.key) })),
-        ]),
-      );
-      this.view.message = this.message();
-      // Drawing again without a change would close an open tooltip at every poll. The ages are part of
-      // what is drawn.
-      const drawn = JSON.stringify(groups.map((group) => [group, group.sessions.map(description)]));
-      if (drawn !== this.drawn) {
-        this.drawn = drawn;
-        this.changed.fire(undefined);
+      this.showWaiting(await this.registry.waiting());
+      if (this.view.visible) {
+        await this.draw();
       }
     } catch (error) {
       this.log.warn(`sessions view: ${describe(error)}`);
@@ -132,12 +110,39 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.Dispos
     }
   }
 
+  /** R-315. The title is visible while the view is collapsed, the badge also when the Explorer is hidden. */
+  private showWaiting(waiting: number): void {
+    this.view.title = viewTitle(vscode.l10n.t('Sessions'), waiting, config.decorations().style);
+    const tooltip =
+      waiting === 1
+        ? vscode.l10n.t('1 session of this workspace needs input')
+        : vscode.l10n.t('{0} sessions of this workspace need input', waiting);
+    // Turning the view off would leave the badge on the Explorer.
+    this.view.badge = waiting > 0 && config.treeEnabled() ? { value: waiting, tooltip } : undefined;
+  }
+
+  private async draw(): Promise<void> {
+    const nodes = new Map((await this.nodes()).map((node) => [node.session.key, node]));
+    const order = config.treeSortBy();
+    const sessions = sortSessions([...nodes.values()].map((node) => node.session), order);
+    this.rows = sessions.flatMap(({ key }) => nodes.get(key) ?? []);
+    this.view.description = order === 'name' ? vscode.l10n.t('A–Z') : undefined;
+    this.view.message = this.message();
+    // Drawing again without a change would close an open tooltip at every poll. The ages are part of
+    // what is drawn.
+    const drawn = JSON.stringify([config.decorations().style, sessions.map((session) => [session, description(session)])]);
+    if (drawn !== this.drawn) {
+      this.drawn = drawn;
+      this.changed.fire(undefined);
+    }
+  }
+
   private message(): string | undefined {
     const { staleSince, lastPollAt } = this.registry.status;
     if (staleSince !== undefined) {
       return vscode.l10n.t('Status stale since {0}', new Date(staleSince).toLocaleTimeString());
     }
-    return this.groups.length === 0 && lastPollAt !== undefined
+    return this.rows.length === 0 && lastPollAt !== undefined
       ? vscode.l10n.t('No sessions in this workspace.')
       : undefined;
   }
@@ -159,19 +164,20 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.Dispos
   }
 
   private async fromEntry(entry: SessionEntry, roots: WorkspaceRoot[]): Promise<SessionNode> {
-    const { id, row, sandbox, problem } = entry;
-    const detail =
-      sandbox === undefined && row ? (await this.tier2.jobState(row.id))?.detail : (row?.detail ?? entry.detail);
+    const { id, row, problem, facts, derived } = entry;
+    const { detail, changedAt } = await this.registry.describeEntry(entry);
+    const folder = path.dirname(entry.uri.fsPath);
     return {
       kind: 'session',
       uri: entry.uri,
       session: {
         key: entry.key,
         name: entry.label,
-        state: entry.derived.state,
-        startedAt: row?.startedAt,
-        folder: await this.folder(row?.cwd ?? entry.cwd, roots),
-        detail: detailLine(problem ?? detail),
+        state: derived.state,
+        changedAt,
+        folder: await this.folder(folder, roots),
+        worksIn: row?.cwd !== undefined && !(await this.sameFolder(row.cwd, folder)) ? row.cwd : undefined,
+        detail: detailLine(problem ?? (derived.state === 'needs-input' ? (facts.needs ?? detail) : detail)),
         ref: id,
         file: true,
         attached: id !== undefined && this.attachments.attachmentForJob(id) !== undefined,
@@ -181,16 +187,16 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.Dispos
   }
 
   private async fromRow(row: AgentRow, roots: WorkspaceRoot[], other: boolean): Promise<SessionNode> {
-    const { label, derived, detail } = await this.registry.describeOrphan(row);
+    const { label, derived, facts, detail, changedAt } = await this.registry.describeOrphan(row);
     return {
       kind: 'session',
       session: {
         key: `job:${row.id}`,
         name: label,
         state: derived.state,
-        startedAt: row.startedAt,
+        changedAt,
         folder: row.cwd === undefined ? undefined : await this.folder(row.cwd, roots),
-        detail: detailLine(detail),
+        detail: detailLine(derived.state === 'needs-input' ? (facts.needs ?? detail) : detail),
         ref: row.id,
         file: false,
         attached: false,
@@ -199,19 +205,41 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.Dispos
     };
   }
 
+  private async sameFolder(a: string, b: string): Promise<boolean> {
+    return samePath(await this.registry.realPath(a), await this.registry.realPath(b));
+  }
+
   private async folder(cwd: string, roots: WorkspaceRoot[]): Promise<string | undefined> {
     return relativeFolder(roots, await this.registry.realPath(cwd));
   }
 
-  getChildren(node?: Node): Node[] {
-    if (!node) {
-      return this.groups;
-    }
-    return node.kind === 'group' ? (this.children.get(node.group.id) ?? []) : [];
+  getChildren(node?: SessionNode): SessionNode[] {
+    return node ? [] : this.rows;
   }
 
-  getTreeItem(node: Node): vscode.TreeItem {
-    return node.kind === 'group' ? groupItem(node.group) : sessionItem(node);
+  getTreeItem({ session, uri }: SessionNode): vscode.TreeItem {
+    const { key, name, state, changedAt, folder, worksIn, detail, ref, file } = session;
+    const item = new vscode.TreeItem(name);
+    item.id = key;
+    item.description = description(session);
+    const icon = treeIcon(state, config.decorations().style);
+    item.iconPath = new vscode.ThemeIcon(icon, new vscode.ThemeColor(treeColor(state)));
+    item.contextValue = contextWords(session);
+
+    const facts = [
+      stateLabel(state),
+      detail,
+      file ? undefined : vscode.l10n.t('no session file'),
+      folder,
+      changedAt === undefined ? undefined : vscode.l10n.t('changed {0}', ageInWords(changedAt)),
+      worksIn === undefined ? undefined : vscode.l10n.t('works in {0}', worksIn),
+    ].filter((part) => part !== undefined);
+    item.tooltip = [name, ...facts, ...(ref === undefined ? [] : [vscode.l10n.t('job {0}', ref)])].join('\n');
+    item.accessibilityInformation = { label: [name, ...facts].join(', ') };
+    if (uri) {
+      item.command = { command: 'sessionFiles.open', title: vscode.l10n.t('Open Session'), arguments: [uri] };
+    }
+    return item;
   }
 
   dispose(): void {
@@ -222,55 +250,15 @@ export class SessionTree implements vscode.TreeDataProvider<Node>, vscode.Dispos
   }
 }
 
-function groupItem({ id, collapsed, sessions }: TreeGroup): vscode.TreeItem {
-  const item = new vscode.TreeItem(
-    groupLabel(id),
-    collapsed ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded,
-  );
-  item.id = `group:${id}`;
-  item.description = String(sessions.length);
-  return item;
-}
-
-function sessionItem({ session, uri }: SessionNode): vscode.TreeItem {
-  const { key, name, state, startedAt, folder, detail, ref, file } = session;
-  const item = new vscode.TreeItem(name);
-  item.id = key;
-  item.description = description(session);
-  // The same icon as on a tab, in the colour of the dot in the Explorer (R-311).
-  item.iconPath = new vscode.ThemeIcon('comment-discussion', new vscode.ThemeColor(treeColor(state)));
-  item.contextValue = contextWords(session);
-
-  const facts = [
-    stateLabel(state),
-    file ? undefined : vscode.l10n.t('no session file'),
-    startedAt === undefined ? undefined : vscode.l10n.t('started {0}', ageInWords(startedAt)),
-    folder,
-    detail,
-  ].filter((part) => part !== undefined);
-  item.tooltip = [name, ...facts, ...(ref === undefined ? [] : [vscode.l10n.t('job {0}', ref)])].join('\n');
-  item.accessibilityInformation = { label: [name, ...facts].join(', ') };
-  if (uri) {
-    item.command = { command: 'sessionFiles.open', title: vscode.l10n.t('Open Session'), arguments: [uri] };
-  }
-  return item;
-}
-
-function description(session: TreeSession): string {
-  const { state, file, startedAt, folder, detail } = session;
-  return [
-    groupSaysState(session) ? undefined : stateLabel(state),
-    file ? undefined : vscode.l10n.t('no file'),
-    startedAt === undefined ? undefined : shortAge(startedAt),
-    folder,
-    detail,
-  ]
+/** All there is room for: where, and since when (R-311). */
+function description({ folder, changedAt }: TreeSession): string {
+  return [folder, changedAt === undefined ? undefined : shortAge(changedAt)]
     .filter((part) => part !== undefined)
     .join(' · ');
 }
 
-function shortAge(startedAt: number): string {
-  const { value, unit } = ageOf(startedAt, Date.now());
+function shortAge(time: number): string {
+  const { value, unit } = ageOf(time, Date.now());
   switch (unit) {
     case 'minute':
       return value === 0 ? vscode.l10n.t('now') : vscode.l10n.t('{0} min', value);
@@ -281,31 +269,8 @@ function shortAge(startedAt: number): string {
   }
 }
 
-function ageInWords(startedAt: number): string {
-  const { value, unit } = ageOf(startedAt, Date.now());
+function ageInWords(time: number): string {
+  const { value, unit } = ageOf(time, Date.now());
   // "3 hours ago", "this minute", in the language of VS Code.
   return new Intl.RelativeTimeFormat(vscode.env.language, { numeric: 'auto' }).format(-value, unit);
-}
-
-function groupLabel(id: GroupId): string {
-  switch (id) {
-    case 'needs-input':
-      return vscode.l10n.t('Needs input');
-    case 'working':
-      return vscode.l10n.t('Working');
-    case 'idle':
-      return vscode.l10n.t('Idle');
-    case 'done':
-      return vscode.l10n.t('Done');
-    case 'failed':
-      return vscode.l10n.t('Failed');
-    case 'stopped':
-      return vscode.l10n.t('Stopped');
-    case 'dangling':
-      return vscode.l10n.t('Not found');
-    case 'unbound':
-      return vscode.l10n.t('Never started');
-    case 'other-projects':
-      return vscode.l10n.t('Other projects');
-  }
 }

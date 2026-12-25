@@ -88,6 +88,14 @@ suite('#5: sessions in a Docker sandbox', () => {
       intervalMs: 2_000,
     });
 
+    // A shell job has no timeline of its own. This one shows that the script finds and reads it (R-311).
+    const at = Date.now() - 60_000;
+    const steps = ['blocked', 'working'].map((state, n) => JSON.stringify({ at: new Date(at + n).toISOString(), state }));
+    await sbx('exec', sandbox, 'sh', '-c', `printf '%s\\n' '${steps.join("' '")}' > "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/jobs/${jobId}/timeline.jsonl"`);
+    const listed = (await sandboxes.rows(await sandboxes.require(sandbox))).find((row) => row.id === `${sandbox}/${jobId}`);
+    assert.deepEqual(listed?.times?.run, { state: 'working', since: at + 1, at: at + 1 });
+    assert.ok(listed?.times?.updatedAt, 'no time in the record');
+
     terminal()?.dispose();
     // Nothing in this wait may touch the sandbox itself.
     await delay(50_000);

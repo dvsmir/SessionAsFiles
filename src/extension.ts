@@ -95,7 +95,7 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger, ap
   const decorations = new SessionDecorationProvider(log, registry, attachments, context);
   const attention = new AttentionTracker(log, registry, attachments, context);
   const statusBar = new SessionStatusBar(registry);
-  const tree = new SessionTree(log, registry, attachments, tier2);
+  const tree = new SessionTree(log, registry, attachments);
   if (api) {
     api.sessionTree = tree;
   }

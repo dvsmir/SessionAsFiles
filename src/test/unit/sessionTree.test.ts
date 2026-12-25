@@ -1,6 +1,6 @@
 /**
- * The sessions view as data: groups and their order, the texts of a row, and which menu entries apply to
- * which row (R-310, R-311, R-313, R-314). The conditions in package.json are evaluated here against the
+ * The sessions view as data: the order, the icons, the number of waiting sessions, and which menu
+ * entries apply to which row (R-310, R-311, R-313, R-314, R-315). The conditions in package.json are evaluated here against the
  * words of real rows, because a typing error in one of them would only hide an action.
  *
  * Spec: openspec/specs/sessions-view
@@ -15,13 +15,15 @@ import type { DerivedState } from '../../core/derive';
 import { present } from '../../core/presentation';
 import {
   ageOf,
-  buildTree,
   contextWords,
+  countWaiting,
   detailLine,
-  groupOf,
-  groupSaysState,
   relativeFolder,
+  SESSION_ORDERS,
+  sortSessions,
   treeColor,
+  treeIcon,
+  viewTitle,
   type TreeSession,
 } from '../../core/sessionTree';
 
@@ -41,37 +43,50 @@ const session = (name: string, state: DerivedState, extra: Partial<TreeSession> 
   ...extra,
 });
 
-test('groups come in the specified order, and empty ones are left out (R-310)', () => {
-  const tree = buildTree(STATES.map((state) => session(state, state)));
-  assert.deepEqual(
-    tree.map((group) => group.id),
-    ['needs-input', 'working', 'idle', 'done', 'failed', 'stopped', 'dangling', 'unbound'],
-  );
-  assert.deepEqual(tree.find((group) => group.id === 'idle')?.sessions.map((s) => s.name), ['awaiting-first', 'idle', 'unknown']);
-  assert.deepEqual(buildTree([]), []);
-  assert.equal(buildTree([session('a', 'idle'), session('q', 'needs-input')])[0]?.sessions[0]?.name, 'q');
+const names = (sessions: TreeSession[], order: 'recent' | 'name'): string[] => sortSessions(sessions, order).map((s) => s.name);
+
+test('the latest change comes first, whatever the state, and never started last (R-310)', () => {
+  const sessions = [
+    session('later', 'unbound'),
+    session('lost', 'dangling'),
+    session('old', 'needs-input', { changedAt: 1 }),
+    session('elsewhere', 'done', { changedAt: 7, other: true, file: false }),
+    session('new', 'stopped', { changedAt: 9 }),
+  ];
+  assert.deepEqual(names(sessions, 'recent'), ['new', 'elsewhere', 'old', 'lost', 'later']);
+  assert.deepEqual(names([...sessions].reverse(), 'recent'), ['new', 'elsewhere', 'old', 'lost', 'later']);
 });
 
-test('the newest comes first, then the name (R-310)', () => {
-  const [group] = buildTree([
-    session('old', 'idle', { startedAt: 1 }),
-    session('b', 'idle', { startedAt: 5 }),
-    session('a', 'idle', { startedAt: 5 }),
-    session('unlisted', 'idle'),
-  ]);
-  assert.deepEqual(group?.sessions.map((s) => s.name), ['a', 'b', 'old', 'unlisted']);
+test('names are sorted as a person expects, and equal rows keep their order (R-310)', () => {
+  const sessions = ['task-10', 'Beta', 'task-2', 'alpha'].map((name) => session(name, 'idle', { changedAt: 5 }));
+  assert.deepEqual(names(sessions, 'name'), ['alpha', 'Beta', 'task-2', 'task-10']);
+  assert.deepEqual(names(sessions, 'recent'), ['alpha', 'Beta', 'task-2', 'task-10']);
+  const twins = [session('x', 'idle', { key: 'b' }), session('x', 'idle', { key: 'a' })];
+  assert.deepEqual(sortSessions(twins, 'recent').map((s) => s.key), ['a', 'b']);
 });
 
-test('sessions of other projects are one group at the end, whatever their state (R-314)', () => {
-  const tree = buildTree([session('x', 'needs-input', { other: true, file: false }), session('y', 'done')]);
-  assert.deepEqual(tree.map((group) => [group.id, group.collapsed]), [['done', true], ['other-projects', true]]);
+test('only questions are counted, and one session once (R-315)', () => {
+  assert.equal(countWaiting(STATES.map((state) => session(state, state))), 1);
+  const asks = (ref: string): TreeSession => session(ref, 'needs-input', { ref });
+  assert.equal(countWaiting([asks('aaaaaaaa'), asks('aaaaaaaa'), asks('box/aaaaaaaa'), session('n', 'needs-input', { ref: 'bbbbbbbb', file: false })]), 3);
+  assert.equal(countWaiting([]), 0);
 });
 
-test('the state is always in words: in the heading or in the row (R-311, R-900)', () => {
-  for (const state of STATES) {
-    assert.equal(groupSaysState(session('s', state)), groupOf(state) === state, state);
-    assert.equal(groupSaysState(session('s', state, { other: true })), false, state);
-  }
+test('the title has the number, with the sign of the chosen style (R-315)', () => {
+  assert.equal(viewTitle('Sessions', 0, 'dots'), 'Sessions');
+  assert.equal(viewTitle('Sessions', 2, 'dots'), 'Sessions (🟡 2)');
+  assert.equal(viewTitle('Sessions', 1, 'symbols'), 'Sessions (! 1)');
+});
+
+test('the icon is a chat, and with symbols the coloured states differ in shape (R-311, R-900)', () => {
+  assert.deepEqual([...new Set(STATES.map((state) => treeIcon(state, 'dots')))], ['comment-discussion']);
+  const coloured = STATES.filter((state) => treeColor(state) !== 'descriptionForeground');
+  assert.equal(coloured.length, 4);
+  assert.equal(new Set([...coloured, 'idle' as const].map((state) => treeIcon(state, 'symbols'))).size, 5);
+});
+
+test('the setting offers the orders the code knows (R-310)', () => {
+  assert.deepEqual(manifest.contributes.configuration.properties['sessionFiles.tree.sortBy']?.enum, [...SESSION_ORDERS]);
 });
 
 test('each state has the colour of its dot (R-311, R-300)', () => {
@@ -97,7 +112,7 @@ test('the detail is one line, and a missing one is no error (R-311)', () => {
   assert.equal(detailLine(undefined), undefined);
   assert.equal(detailLine(' \n '), undefined);
   assert.equal(detailLine('two\n  lines'), 'two lines');
-  assert.equal(detailLine('x'.repeat(500))?.length, 120);
+  assert.equal(detailLine('x'.repeat(500))?.length, 300);
 });
 
 test('folders are shown relative to the workspace (R-311)', () => {
@@ -112,7 +127,10 @@ test('folders are shown relative to the workspace (R-311)', () => {
 
 type Entry = { command: string; when?: string };
 const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../package.json'), 'utf8')) as {
-  contributes: { menus: Record<string, Entry[]> };
+  contributes: {
+    menus: Record<string, Entry[]>;
+    configuration: { properties: Record<string, { enum?: string[] }> };
+  };
 };
 
 /** Evaluates the only form of condition the view's menus use. */

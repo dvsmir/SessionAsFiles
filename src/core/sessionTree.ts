@@ -1,22 +1,32 @@
 /**
- * The sessions view as data (R-310, R-311, R-313): groups, order, texts, and which actions a row has.
- * Pure. State, colour and order of urgency come from the same place as the badges, so the view and the
- * Explorer cannot disagree.
+ * The sessions view as data (R-310, R-311, R-313, R-315): order, icons, texts, and which actions a row has.
+ * Pure. State and signs come from the same place as the badges, so the view and the Explorer cannot
+ * disagree.
  */
 
 import type { DerivedState } from './derive';
+import { present, type DecorationStyle } from './presentation';
 import { isPathInside, normalisePath } from './rows';
+
+export type SessionOrder = 'recent' | 'name';
+
+export const SESSION_ORDERS: readonly SessionOrder[] = ['recent', 'name'];
 
 export type TreeSession = {
   /** The file's URI, or `job:<reference>` without a file. Stable, so selection survives a refresh. */
   key: string;
   name: string;
   state: DerivedState;
-  /** Epoch ms. Undefined when the session is not listed. */
-  startedAt?: number;
-  /** Relative to the workspace, or the whole path outside it. Undefined for the workspace itself. */
+  /** When the state last changed, epoch ms. Undefined when the session never started or is gone. */
+  changedAt?: number;
+  /**
+   * Where the file is, or where the session works without one. Relative to the workspace, or the whole
+   * path outside it. Undefined for the workspace itself.
+   */
   folder?: string;
-  /** Claude Code's own summary. Shown, never interpreted (R-311). */
+  /** Set when the session works in another folder than the one its file is in. */
+  worksIn?: string;
+  /** What it asks, or Claude Code's own summary. Shown in the tooltip, never interpreted (R-311). */
   detail?: string;
   /** The session reference, `<sandbox>/<id>` for one in a Docker sandbox. */
   ref?: string;
@@ -26,68 +36,31 @@ export type TreeSession = {
   other: boolean;
 };
 
-export type GroupId =
-  | 'needs-input'
-  | 'working'
-  | 'idle'
-  | 'done'
-  | 'failed'
-  | 'stopped'
-  | 'dangling'
-  | 'unbound'
-  | 'other-projects';
-
-/** In the order of R-310. */
-const GROUPS: readonly GroupId[] = [
-  'needs-input',
-  'working',
-  'idle',
-  'done',
-  'failed',
-  'stopped',
-  'dangling',
-  'unbound',
-  'other-projects',
-];
-
-/** They grow, and nothing in them is urgent. */
-const COLLAPSED: ReadonlySet<GroupId> = new Set<GroupId>(['done', 'stopped', 'other-projects']);
-
-export type TreeGroup = { id: GroupId; collapsed: boolean; sessions: TreeSession[] };
-
-export function groupOf(state: DerivedState): GroupId {
-  switch (state) {
-    case 'awaiting-first':
-    // Neutral, like its badge (R-713).
-    case 'unknown':
-      return 'idle';
-    case 'sandbox-stopped':
-      return 'stopped';
-    default:
-      return state;
-  }
+/** The rows in the order they are shown (R-310). Equal ones are ordered too, so that no row moves by itself. */
+export function sortSessions(sessions: readonly TreeSession[], order: SessionOrder): TreeSession[] {
+  const byName = (a: TreeSession, b: TreeSession): number =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.key.localeCompare(b.key);
+  // Without a time: gone, and last of all those that never started.
+  const time = ({ changedAt, state }: TreeSession): number => changedAt ?? (state === 'unbound' ? -2 : -1);
+  return [...sessions].sort((a, b) => (order === 'recent' ? time(b) - time(a) : 0) || byName(a, b));
 }
 
-/** Groups that have sessions. In a group the newest comes first, then the name. */
-export function buildTree(sessions: readonly TreeSession[]): TreeGroup[] {
-  const groups = new Map<GroupId, TreeSession[]>();
-  for (const session of sessions) {
-    const id = session.other ? 'other-projects' : groupOf(session.state);
-    groups.set(id, [...(groups.get(id) ?? []), session]);
-  }
-  return GROUPS.flatMap((id) => {
-    const members = groups.get(id);
-    return members ? [{ id, collapsed: COLLAPSED.has(id), sessions: members.sort(newestFirst) }] : [];
-  });
+/** R-315. Two files can name one session, which asks only once. */
+export function countWaiting(sessions: readonly { ref?: string; state: DerivedState }[]): number {
+  return new Set(sessions.filter(({ state }) => state === 'needs-input').map(({ ref }) => ref)).size;
 }
 
-function newestFirst(a: TreeSession, b: TreeSession): number {
-  return (b.startedAt ?? 0) - (a.startedAt ?? 0) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key);
+/** The title of the view, the only text of it that is visible while it is collapsed (R-315). */
+export function viewTitle(name: string, waiting: number, style: DecorationStyle): string {
+  return waiting === 0 ? name : `${name} (${present('needs-input').badge?.[style] ?? ''} ${waiting})`;
 }
 
-/** Whether the heading of the group already says the state. */
-export function groupSaysState(session: TreeSession): boolean {
-  return !session.other && groupOf(session.state) === session.state;
+/** A `ThemeIcon` id: a chat, or for `symbols` a shape of its own for each state that has a colour (R-900). */
+export function treeIcon(state: DerivedState, style: DecorationStyle): string {
+  // A wheel that turns in every working row would be too much.
+  return style === 'symbols' && present(state).attention !== 'none'
+    ? present(state).icon.replace('~spin', '')
+    : 'comment-discussion';
 }
 
 /** A `ThemeColor` id that matches the dot in the Explorer (R-300, R-311). */
@@ -130,9 +103,9 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 /** How long ago, in the largest whole unit. A value of 0 means less than a minute. */
-export function ageOf(startedAt: number, now: number): { value: number; unit: 'minute' | 'hour' | 'day' } {
+export function ageOf(time: number, now: number): { value: number; unit: 'minute' | 'hour' | 'day' } {
   // The clock of a sandbox may be ahead.
-  const elapsed = Math.max(0, now - startedAt);
+  const elapsed = Math.max(0, now - time);
   if (elapsed >= DAY) {
     return { value: Math.floor(elapsed / DAY), unit: 'day' };
   }
@@ -141,7 +114,7 @@ export function ageOf(startedAt: number, now: number): { value: number; unit: 'm
     : { value: Math.floor(elapsed / MINUTE), unit: 'minute' };
 }
 
-const MAX_DETAIL = 120;
+const MAX_DETAIL = 300;
 
 /** One line, whatever Claude Code wrote. */
 export function detailLine(detail: string | undefined): string | undefined {

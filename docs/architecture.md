@@ -42,7 +42,7 @@ problem is solved by the CLI's supervisor (contract B-1…B-9), so everything he
 | **Sandboxes** | Everything `sbx`: list, create, run `claude` inside, read a sandbox's sessions, hold it running while needed (R-650…R-659). `ClaudeCli` sends a reference `<sandbox>/<id>` here, so callers do not tell the two apart | Start a stopped sandbox to read its status; keep one running after VS Code |
 | **SessionFileStore** | Read the id from line 1, replace line 1 on write with CAS | Parse, interpret or transmit anything after line 1 |
 | **SessionRegistry** | Own the map *file URI → binding + derived state*; emit change events; reconcile files against jobs; hold orphans | Spawn processes or render UI |
-| **StatusPoller** | Adaptive cadence, single in-flight poll, filesystem watch trigger, backoff; opportunistic `state.json` `detail` read for the row annotation (R-311) | **Derive state** from Tier 2 files — the annotation is cosmetic and its absence is never an error |
+| **StatusPoller** | Adaptive cadence, single in-flight poll, filesystem watch trigger, backoff; opportunistic read of a job's `detail` and times for the Sessions view (R-311) | **Derive state** from Tier 2 files — the annotation is cosmetic and its absence is never an error |
 | **AttachmentManager** | Create/reveal/dispose terminals, the **advisory** attach registry, reload restoration, eviction detection (R-165) | Write to a session's stdin unbidden; treat the registry as authoritative |
 | **SessionEditorProvider** | `CustomTextEditorProvider` for `*.session`: placeholder → resolve → hand off to a terminal | Render a terminal itself |
 | **DecorationProvider / TreeProvider / StatusBarItem / Commands** | Render one immutable snapshot; invoke commands | Call the CLI directly |
@@ -221,7 +221,7 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
                        ┌────────────────┬───────────────────┼──────────────┐
                        ▼                ▼                   ▼              ▼
                   Decorations     Sessions view         Status bar    Notifications
-                (diffed; dots      (grouped, all      (counts;      (transitions
+                (diffed; dots      (one list, all     (counts;      (transitions
                  and tabs,          states)            weak spin,    into a question
                  pink for a                            loud bg)      or an ending)
                  request)
@@ -236,9 +236,11 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
   `claude logs` (R-311), and why nothing in the pipeline may grow a per-row subprocess.
 - **When to poll** is the pure `core/pollPlan.ts`. A file that names a session needs it, and so does the visible
   Sessions view, which also makes the poll read the host when all files are for sandboxes (R-811).
-- **The Sessions view** is a pure model, `core/sessionTree.ts` (groups, order, texts, colours, and the words of
+- **The Sessions view** is a pure model, `core/sessionTree.ts` (order, icons, texts, the number in the title, and the words of
   `contextValue` that the menus match), and a thin provider, `ui/sessionTree.ts`. While visible, the provider reads
-  the `state.json` of each listed job for the line of detail, at most 8 at a time. `SessionRegistry.orphanRows()`
+  the record of each listed job, at most 8 at a time. `core/lastChange.ts` works out from it, and from what the registry
+  saw itself, when the state last changed (S-18). The number of sessions that need input (R-315) is counted after every
+  poll, also while the view is hidden, and then only `blocked` sessions without a file are read. `SessionRegistry.orphanRows()`
   gives the sessions without a file, compared by real path, and `onDidList` fires after every poll, because those can
   change when no file does. The view's `when` is `sessionFiles.viewEnabled`, which the extension sets when it has
   started; without it VS Code would start the extension wherever the Explorer is shown (R-810). It holds the setting

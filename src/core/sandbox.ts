@@ -8,6 +8,7 @@
  */
 
 import { CANONICAL_ID_RE } from './ids';
+import { lastRun, parseTime } from './lastChange';
 import { parseAgentRows, type AgentRow } from './rows';
 
 /**
@@ -130,17 +131,22 @@ export function toHostPath(mounts: readonly Mount[], guestPath: string): string 
  * is ever interpolated into it (R-610). Without `jq` the details are simply missing.
  */
 const DETAILS_MARK = '#session-files-details';
+const TIMELINES_MARK = '#session-files-timelines';
 export const LISTING_SCRIPT = [
   'claude agents --json --all || exit $?',
   `printf '\\n${DETAILS_MARK}\\n'`,
-  `jq -c '{id: .daemonShort, needs, turnEnded: (.needsAsk != null), detail, interrupted: (.reapedMidWorkAt != null)}' "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/jobs/*/state.json 2>/dev/null`,
+  `jq -c '{id: .daemonShort, needs, turnEnded: (.needsAsk != null), detail, interrupted: (.reapedMidWorkAt != null), ended: .lastTerminalAt, updated: .updatedAt}' "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/jobs/*/state.json 2>/dev/null`,
+  `printf '\\n${TIMELINES_MARK}\\n'`,
+  // The end of each timeline, only what `lastRun` reads.
+  `for f in "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/jobs/*/timeline.jsonl; do d="\${f%/*}"; tail -n 200 "$f" 2>/dev/null | jq -cR --arg id "\${d##*/}" 'fromjson? | {id: $id, at, state}' 2>/dev/null; done`,
   'exit 0',
 ].join('; ');
 
 /** The output of {@link LISTING_SCRIPT} as rows that look like the host's: references and host paths. */
 export function parseSandboxRows(sandbox: string, mounts: readonly Mount[], stdout: string): AgentRow[] {
-  const [listing = '', details = ''] = stdout.split(DETAILS_MARK);
-  const facts = new Map<string, { needs?: string; turnEnded: boolean; detail?: string; interrupted: boolean }>();
+  const [listing = '', rest = ''] = stdout.split(DETAILS_MARK);
+  const [details = '', timelines = ''] = rest.split(TIMELINES_MARK);
+  const facts = new Map<string, Pick<AgentRow, 'needs' | 'turnEnded' | 'detail' | 'interrupted' | 'times'>>();
   for (const line of details.split('\n')) {
     try {
       const raw = JSON.parse(line) as Record<string, unknown>;
@@ -152,6 +158,11 @@ export function parseSandboxRows(sandbox: string, mounts: readonly Mount[], stdo
           turnEnded: raw.turnEnded === true,
           detail: text(raw.detail),
           interrupted: raw.interrupted === true,
+          times: {
+            endedAt: parseTime(raw.ended),
+            updatedAt: parseTime(raw.updated),
+            run: lastRun(timelines.split('\n').filter((step) => step.startsWith(`{"id":"${raw.id as string}"`)).join('\n')),
+          },
         });
       }
     } catch {

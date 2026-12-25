@@ -20,8 +20,11 @@ import {
   type SandboxStatus,
 } from '../core/derive';
 import { findRowById, isPathInside, rowsWithoutFile, samePath, type AgentRow } from '../core/rows';
+import { lastChange, type JobTimes, type Observed } from '../core/lastChange';
+import { mapLimited } from '../core/limit';
 import { displayNameFromFile } from '../core/names';
 import { splitRef } from '../core/sandbox';
+import { countWaiting } from '../core/sessionTree';
 import type { ParsedSessionFile } from '../core/sessionFile';
 import type { Logger } from '../log';
 import type { SessionFileStore } from '../store/sessionFileStore';
@@ -79,6 +82,9 @@ export type RegistryStatus = {
   lastError?: string;
 };
 
+/** Files read at the same time. */
+export const READS = 8;
+
 const EXCLUDE = '**/{node_modules,.git,out,dist}/**';
 
 export class SessionRegistry implements vscode.Disposable {
@@ -90,6 +96,8 @@ export class SessionRegistry implements vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<vscode.Uri[]>();
   private readonly listed = new vscode.EventEmitter<void>();
   private readonly realPaths = new Map<string, string>();
+  /** The last states of listed sessions, by reference, for changes that Claude Code does not record. */
+  private readonly states = new Map<string, { state: Derived['state']; observed?: Observed }>();
   private readonly disposables: vscode.Disposable[] = [];
 
   readonly onDidChange = this.changed.event;
@@ -212,6 +220,9 @@ export class SessionRegistry implements vscode.Disposable {
       }
       if (signature(entry) !== before) {
         touched.push(entry.uri);
+      }
+      if (entry.row) {
+        this.observe(entry.row.id, entry.derived.state, at);
       }
     }
     if (touched.length > 0) {
@@ -358,9 +369,9 @@ export class SessionRegistry implements vscode.Disposable {
   }
 
   /** A session without a file, with the state its row and Claude Code's record of the job give (R-304). */
-  async describeOrphan(row: AgentRow): Promise<SessionTarget> {
+  async describeOrphan(row: AgentRow): Promise<SessionTarget & { changedAt?: number }> {
     const { sandbox } = splitRef(row.id);
-    const record = sandbox === undefined ? await this.tier2.jobState(row.id) : row;
+    const { record, times } = await this.recordOf(row);
     // The CLI's own words are the only sign of a session that was never prompted.
     const facts: Facts = {
       hasTranscript: !awaitsFirstPrompt(record?.needs),
@@ -368,6 +379,9 @@ export class SessionRegistry implements vscode.Disposable {
       needs: record?.needs,
       turnEnded: record?.turnEnded,
     };
+    const derived =
+      sandbox === undefined ? derive(row, facts, true) : deriveSandboxed(row, facts, this.sandboxes.get(sandbox));
+    this.observe(row.id, derived.state, Date.now());
     return {
       id: row.id,
       label: row.name ?? row.id,
@@ -375,9 +389,58 @@ export class SessionRegistry implements vscode.Disposable {
       sandbox,
       facts,
       detail: record?.detail,
-      derived:
-        sandbox === undefined ? derive(row, facts, true) : deriveSandboxed(row, facts, this.sandboxes.get(sandbox)),
+      derived,
+      changedAt: this.changedAt(row, derived.state, times),
     };
+  }
+
+  /** What a row of the Sessions view shows beyond the entry itself (R-311). Reads files, starts nothing. */
+  async describeEntry(entry: SessionEntry): Promise<{ detail?: string; changedAt?: number }> {
+    if (!entry.row) {
+      return { detail: entry.detail };
+    }
+    const { record, times } = await this.recordOf(entry.row);
+    return { detail: record?.detail, changedAt: this.changedAt(entry.row, entry.derived.state, times) };
+  }
+
+  /** From Claude Code's files, or from the row of a session whose files are in a sandbox. */
+  private async recordOf(
+    row: AgentRow,
+  ): Promise<{ record?: { needs?: string; turnEnded?: boolean; detail?: string }; times: JobTimes }> {
+    return splitRef(row.id).sandbox === undefined
+      ? this.tier2.jobRecord(row.id)
+      : { record: row, times: row.times ?? {} };
+  }
+
+  private observe(ref: string, state: Derived['state'], at: number): void {
+    const before = this.states.get(ref);
+    if (before?.state !== state) {
+      this.states.set(ref, { state, observed: before && { from: before.state, at } });
+    }
+  }
+
+  private changedAt(row: AgentRow, state: Derived['state'], times: JobTimes): number | undefined {
+    return lastChange({
+      state,
+      waiting: row.status === 'waiting',
+      times,
+      observed: this.states.get(row.id)?.observed,
+      startedAt: row.startedAt,
+    });
+  }
+
+  /**
+   * R-315: how many sessions of this workspace need input. Of those without a file only the blocked ones
+   * can, so only their records are read.
+   */
+  async waiting(): Promise<number> {
+    const { inside } = await this.orphanRows();
+    const blocked = inside.filter((row) => row.state === 'blocked');
+    const orphans = await mapLimited(blocked, READS, (row) => this.describeOrphan(row));
+    return countWaiting([
+      ...this.all().map((entry) => ({ ref: entry.row?.id ?? entry.id, state: entry.derived.state })),
+      ...orphans.map((orphan) => ({ ref: orphan.id, state: orphan.derived.state })),
+    ]);
   }
 
   /** Rows in the same cwd with the same name — used by dangling recovery to offer a rebind (R-150). */

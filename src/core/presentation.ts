@@ -42,7 +42,7 @@ export type Presentation = {
   badge?: Record<DecorationStyle, string>;
   /** A `ThemeColor` id for the name of the file. Only a question has one (R-306). */
   color?: string;
-  /** A `ThemeIcon` id for lists. */
+  /** A `ThemeIcon` id for lists, and for the Sessions view in the style `symbols` (R-311). */
   icon: string;
   /** Human words for the state — the tooltip's first line and the screen-reader label. */
   label: string;

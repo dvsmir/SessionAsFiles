@@ -13,6 +13,8 @@
  *     values map to `unknown` rather than crashing (R-713).
  */
 
+import type { JobTimes } from './lastChange';
+
 export type KnownJobState = 'working' | 'blocked' | 'done' | 'failed' | 'stopped';
 
 export type AgentRow = {
@@ -44,6 +46,7 @@ export type AgentRow = {
   turnEnded?: boolean;
   detail?: string;
   interrupted?: boolean;
+  times?: JobTimes;
 };
 
 function asString(value: unknown): string | undefined {

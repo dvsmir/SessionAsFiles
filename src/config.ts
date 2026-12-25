@@ -7,6 +7,7 @@ import * as vscode from 'vscode';
 
 import { TUI_MODES, type DispatchDefaults, type TuiMode } from './core/argv';
 import { DECORATION_LEVELS, DECORATION_STYLES, type DecorationLevel, type DecorationStyle } from './core/presentation';
+import { SESSION_ORDERS, type SessionOrder } from './core/sessionTree';
 import { NOTIFICATION_LEVELS, type NotificationLevel } from './core/transitions';
 import type { LogLevel } from './log';
 
@@ -107,6 +108,20 @@ export const config = {
 
   treeEnabled(): boolean {
     return scoped().get<boolean>('tree.enabled') ?? true;
+  },
+
+  treeSortBy(): SessionOrder {
+    return str(scoped(), 'tree.sortBy', SESSION_ORDERS, 'recent');
+  },
+
+  /** Changes it where it is set, which is for the user unless the workspace has its own. */
+  async setTreeSortBy(order: SessionOrder): Promise<void> {
+    const own = scoped().inspect('tree.sortBy')?.workspaceValue !== undefined;
+    await scoped().update(
+      'tree.sortBy',
+      order,
+      own ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global,
+    );
   },
 
   treeShowOtherProjects(): boolean {

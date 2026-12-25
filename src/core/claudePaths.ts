@@ -26,6 +26,11 @@ export function jobStatePath(configDir: string, jobId: string): string {
   return path.join(configDir, 'jobs', jobId, 'state.json');
 }
 
+/** A line per step of the job, the newest at the end (S-18). */
+export function jobTimelinePath(configDir: string, jobId: string): string {
+  return path.join(configDir, 'jobs', jobId, 'timeline.jsonl');
+}
+
 export function daemonLogPath(configDir: string): string {
   return path.join(configDir, 'daemon.log');
 }
