@@ -201,6 +201,13 @@ The suite also checks the CLI's side of [issue #1](https://github.com/dvsmir/Ses
 A fresh `git init` folder must be refused with a message the extension recognises, so a reworded
 refusal fails a test, not a user.
 
+## Changing it
+
+Changes are planned with [OpenSpec](https://github.com/Fission-AI/OpenSpec). In Claude Code, run
+`/openspec-propose "your idea"`, review the proposal in `openspec/changes/`, then `/openspec-apply-change`,
+and `/openspec-archive-change` when it is done. `openspec/config.yaml` holds the project's rules.
+Requirements from before OpenSpec are in [Spec.md](Spec.md) and move over when a change alters them.
+
 ## How it talks to Claude Code
 
 Only through documented commands plus `claude agents --json` — no daemon socket, no screen scraping,

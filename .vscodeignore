@@ -5,6 +5,8 @@
 .sandbox/**
 .spikes/**
 .claude/**
+.agents/**
+openspec/**
 .idea/**
 .git*
 docs/**

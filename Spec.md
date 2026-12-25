@@ -12,6 +12,9 @@
 | [docs/architecture.md](docs/architecture.md) | Components, sequences, state machine, VS Code API usage, failure handling |
 | [docs/implementation-plan.md](docs/implementation-plan.md) | Spikes, milestones, test plan, CI matrix, packaging, release |
 
+New work is specified with OpenSpec, in [openspec/](openspec/). A requirement moves there when a change
+alters it, and this file then points to it. Everything still written here applies.
+
 Requirements are numbered `R-###` and use RFC 2119 keywords (**MUST**, **SHOULD**, **MAY**).
 Appendix B indexes them. Tests reference these ids.
 
