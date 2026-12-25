@@ -1,5 +1,5 @@
 /**
- * R-140. A `.session` file is a local handle to a local process; committing it hands a teammate an id
+ * R-230. A `.session` file is a local handle to a local process; committing it hands a teammate an id
  * that means nothing on their machine. So the first time one is created inside a git repository, offer
  * to add `*.session` to `.git/info/exclude` — the repo-local ignore list, which is itself not
  * committed, so the choice never lands in someone else's diff.

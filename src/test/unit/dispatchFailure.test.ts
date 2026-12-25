@@ -1,6 +1,8 @@
 /**
  * A non-zero `claude --bg` (issue #1). The fixture is the CLI's stderr as captured from 2.1.345 in a
  * freshly `git init`-ed folder that Claude Code had never been run in.
+ *
+ * Spec: openspec/specs/errors
  */
 
 import assert from 'node:assert/strict';

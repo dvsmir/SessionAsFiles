@@ -69,7 +69,7 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
   return [
     // Internal (not in the manifest): a notification's remedy button (R-504). The argument is
     // re-validated, because any caller can execute a command — and its folder is held to the same
-    // rule as a dispatch's (R-105), since the trust fix opens an interactive `claude` there.
+    // rule as a dispatch's (R-117), since the trust fix opens an interactive `claude` there.
     register(RUN_REMEDY_COMMAND, async (arg) => {
       const remedy = parseRemedy(arg);
       if (!remedy) {

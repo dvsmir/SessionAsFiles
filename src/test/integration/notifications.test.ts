@@ -2,6 +2,8 @@
  * What the notifications say and offer (R-331, R-332, #7). The tracker runs against a stand-in
  * registry, because an `--exec` job never asks a question and a real one would cost tokens. The
  * `window` functions are replaced and record what they were asked to show.
+ *
+ * Spec: openspec/specs/notifications
  */
 
 import * as assert from 'assert';

@@ -34,7 +34,7 @@ export type SandboxStatus = 'running' | 'stopped' | 'missing' | 'unknown';
 export type Facts = {
   /** Does a transcript exist for this session yet? A never-prompted session has none (R-152). */
   hasTranscript: boolean;
-  /** Has *this extension* ever dispatched a prompt for this file? Nothing in v1 ever does (R-630). */
+  /** Has *this extension* ever dispatched a prompt for this file? Nothing in v1 ever does (R-631). */
   everPrompted: boolean;
   /** `state.json`'s advisory `needs` string. Tier 2: may only promote to needs-input (R-305). */
   needs?: string;

@@ -9,7 +9,7 @@
  *
  * The byte path is compare-and-swap: stat, read, stat again, write, then read back and verify the id
  * that landed is the id we wrote. One retry, then `FILE_CONFLICT` — the file belongs to the user and
- * to git, so the extension loses ties (R-114).
+ * to git, so the extension loses ties (R-221).
  */
 
 import * as vscode from 'vscode';

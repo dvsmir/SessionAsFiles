@@ -2,6 +2,8 @@
  * #5: a session in a Docker sandbox, against the real `sbx`. Skipped where Docker Sandboxes is not
  * installed or not signed in. No prompt is sent, so it costs no tokens; it creates one sandbox and
  * removes it, and touches no other.
+ *
+ * Spec: openspec/specs/docker-sandbox
  */
 
 import * as assert from 'assert';

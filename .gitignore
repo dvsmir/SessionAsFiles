@@ -31,7 +31,7 @@ dist/
 .sandbox/*
 !.sandbox/.gitkeep
 
-# NB: *.session is deliberately NOT listed here. Per Spec.md R-230 those belong
+# NB: *.session is deliberately NOT listed here. Per R-230 (openspec/specs/file-operations) those belong
 # in .git/info/exclude (local, uncommitted) — this repo does that for itself too.
 
 # OS / editor noise

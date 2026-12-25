@@ -5,6 +5,8 @@
  *
  * The placeholder's side (the Run button, waiting for trust, the hand-off) lives in a webview that a
  * test cannot click; this covers the command both surfaces end up in.
+ *
+ * Spec: openspec/specs/errors
  */
 
 import * as assert from 'assert';
@@ -57,7 +59,7 @@ suite('R-504: runnable fixes', () => {
     }
   });
 
-  test('a fix for a folder outside the workspace is refused, as a dispatch there would be (R-105)', async () => {
+  test('a fix for a folder outside the workspace is refused, as a dispatch there would be (R-117)', async () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'session-files-outside-'));
     const name = `Claude Code: ${path.basename(outside)}`;
     try {

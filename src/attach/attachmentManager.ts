@@ -353,7 +353,7 @@ export class AttachmentManager implements vscode.Disposable {
   }
 
   /**
-   * Reveal the existing attachment, or create one. R-121: opening a session that is already attached
+   * Reveal the existing attachment, or create one. R-160: opening a session that is already attached
    * focuses the terminal it already has — it never opens a second client, because the second client
    * would silently evict the first.
    */

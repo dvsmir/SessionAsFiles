@@ -73,7 +73,7 @@ export class Dispatcher {
 
   /**
    * Create a *new* job for a file that already holds an id — the recovery path for a dangling binding
-   * (R-151). Never automatic: the old id is overwritten only because the user asked for it.
+   * (R-150). Never automatic: the old id is overwritten only because the user asked for it.
    */
   async redispatch(entry: SessionEntry, token?: vscode.CancellationToken): Promise<string> {
     const running = this.inFlight.get(entry.key);

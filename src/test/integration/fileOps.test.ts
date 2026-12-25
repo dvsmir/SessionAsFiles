@@ -8,6 +8,8 @@
  * still-running job to a fresh file and delete that with `stopOnDelete: stop`. The `ask` policy is not
  * exercised here — it waits on a notification a test cannot answer; the two automatic policies are
  * what guard against silent job loss.
+ *
+ * Spec: openspec/specs/file-operations
  */
 
 import * as assert from 'assert';

@@ -1,5 +1,5 @@
 /**
- * Typed access to the `sessionFiles.*` settings (spec §7). Resource-scoped settings are read against
+ * Typed access to the `sessionFiles.*` settings (openspec/specs/commands-and-settings). Resource-scoped settings are read against
  * the file being acted on, so a multi-root workspace can hold one folder's policy and not another's.
  */
 

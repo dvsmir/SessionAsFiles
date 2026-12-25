@@ -1,5 +1,5 @@
 /**
- * The error taxonomy (spec §5.11, architecture §8). Every failure has a code, a message, a primary
+ * The error taxonomy (openspec/specs/errors, architecture §8). Every failure has a code, a message, a primary
  * action and a defined degraded behaviour — never a raw stderr dump in a notification (R-500).
  *
  * Its dual matters as much: no code path reports failure it has not verified either. Most of the
@@ -39,8 +39,7 @@ export type SessionErrorContext = {
   /** The command line that actually ran, as `renderCommand` prints it (R-118). */
   commandLine?: string;
   /**
-   * What the CLI said, bounded and redacted. Shown verbatim in the editor placeholder (spec §5.11:
-   * "verbatim output + Retry"), never in a notification body (R-500).
+   * What the CLI said, bounded and redacted. Shown verbatim in the editor placeholder (R-114), never in a notification body (R-500).
    */
   output?: string;
   /** A command that fixes or explains the failure, which the surfaces offer to run (R-504). */

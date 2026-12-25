@@ -8,6 +8,8 @@
  * makes the gate runnable on every change. Two hazards from that same section are respected here —
  * `--name` must precede `--exec`, and the command string is a **literal, developer-authored** string
  * that never touches user or file input (R-610).
+ *
+ * Spec: openspec/specs/closing-and-restoring
  */
 
 import * as assert from 'assert';

@@ -6,6 +6,8 @@
  * trusted (the runner checks), and trust carries down into plain subfolders but not across a git
  * repository boundary (cli-contract §3), so the new repository is untrusted. The job is `--exec
  * 'exit 0'`: zero tokens, and harmless if the CLI starts it after all.
+ *
+ * Spec: openspec/specs/errors
  */
 
 import * as assert from 'assert';

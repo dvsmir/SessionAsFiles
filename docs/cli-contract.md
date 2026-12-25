@@ -157,7 +157,7 @@ warning: --bg manages the session id; ignoring --session-id
 ```
 
 This is the single most structurally important fact in the contract — it forces write-after-create
-binding (§4.4 of the spec) and points at the recovery mechanism.
+binding (R-222) and points at the recovery mechanism.
 
 ---
 
@@ -200,7 +200,7 @@ binding (§4.4 of the spec) and points at the recovery mechanism.
 The status authority. Invocation: `claude agents --json --all` (unscoped; `--cwd <p>` scopes it) ✅.
 
 **Cost: 454 / 473 / 464 / 493 ms** across four warm runs (`Measure-Command`) ✅ — the measurement that
-produced the whole polling design (spec §10).
+produced the whole polling design (R-800…R-805).
 
 ### Observed row shape
 
@@ -342,7 +342,7 @@ keeps working; the risk runs the other way, if terminal *names* ever stop surviv
 | `claude logs <id>` | ✅ **S-7** | **768–812 ms per row** (median) vs 436 ms for one `agents --json` covering *all* rows, and the 693 ms floor is process startup — so concurrency just becomes 20 simultaneous Node spawns. **No flags at all** (no tail/lines/follow). Output is raw PTY bytes: up to ~295 KB of ANSI TUI repaint, growing ≈24 KB/min with session age even when idle. Viable for an explicit user-invoked "Peek logs", **not** for a polled row detail |
 | — "job not found" | ✅ **corrected in S-7** | **Time-dependent retention, not `--exec`-specific.** The *same id* returned exit 0 ~2 min after `done` and exit 1 by ~11 min; a stopped job failed within ~1 min; an `--exec` job left `blocked` was still readable after 12 min. Agent jobs are equally affected. Exact window ⚠️ UNDETERMINED (bounded 2–11 min). Always an explanation, never an error |
 | `claude stop <id>` | ✅ | Stops the job; the conversation is kept 📄 |
-| `claude rm <id>` | ✅ | Removes the job **and its worktree** 📄 — destructive, modal confirm (spec §5.7) |
+| `claude rm <id>` | ✅ | Removes the job **and its worktree** 📄 — destructive, not used by the extension yet (`openspec/changes/complete-recovery`) |
 | `claude respawn <id>` | ✅ **S-5** | **Identity-preserving and flag-faithful.** Returns the **same short id**; `sessionId`, `daemonShort`, `createdAt`, `linkScanPath`, `name`, `intent` and all recorded flags unchanged; **continues the same transcript** (14→15 lines). `respawnFlags` is a real key holding **normalised** tokens (`--name`, `--effort`, `--permission-mode`, `--model`), not argv order. Empty only for `template: "exec"` jobs — a path the extension never takes. So **Restart = `respawn`**, never `rm` + re-dispatch. Exception: a job created via `--resume` records neither `--resume` nor its prompt, so respawning it silently starts it unresumed |
 | `claude agents` | ✅ | The TUI agent view; we link to it, never scrape it |
 | `claude doctor` | ✅ | Offered in error flows |
@@ -432,11 +432,11 @@ run 2026-09-14 during M1, when the renderer question arrived.
 | S-4 | Does `--bg --resume <uuid> --fork-session` work, and what identity results? | ✅ **Resolved** — resume works with an inline prompt; `--fork-session` is a no-op under `--bg`; identity always changes | R-150 · §3, §4 (I-9…I-11) |
 | S-5 | Do all dispatch flags land in `respawnFlags`? | ✅ **Resolved** — and better: `respawn` is identity-preserving, so Restart never needs re-dispatch | §5.7 Restart row · §7 |
 | S-6 | Can a background session use the IDE bridge? | ⚠️ **Partly** — two verified negatives (`--exec` never; dispatch-time env never reaches the session); the headline stays UNDETERMINED | R-503, R-702, R-722 · §8 |
-| S-7 | Is `claude logs` viable as the row-detail source? | ❌ **Rejected** — ~1.8× a full listing *per row*, no flags, raw ANSI; `state.json.detail` replaces it | R-311, §10.1 · §7 |
+| S-7 | Is `claude logs` viable as the row-detail source? | ❌ **Rejected** — ~1.8× a full listing *per row*, no flags, raw ANSI; `state.json.detail` replaces it | R-311 · §7 |
 | S-8 | Any programmatic job rename? | ✅ **Resolved** — no CLI rename exists; two independent name stores | R-141 · §4 (I-12) |
-| S-9 | How do we invoke the CLI safely across install shapes? | ✅ **Resolved** — resolve to the native executable; every shell hop is exploitable | R-610, R-610a, R-610b, R-701 |
+| S-9 | How do we invoke the CLI safely across install shapes? | ✅ **Resolved** — resolve to the native executable; every shell hop is exploitable | R-610, R-610, R-610b, R-701 |
 | S-10 | What is the real `agents --json` row shape? | ✅ **Resolved** — four recorded facts were wrong; see §5 | R-202, R-203, R-222, R-302…R-305 · §5 |
-| S-11 | Can a dispatched session get `tui: fullscreen` **without** touching the user’s settings file? | ✅ **Resolved** — `--bg --settings '{"tui":"fullscreen"}'` is accepted, reaches `launch.args`, and is recorded in `respawnFlags` so Restart preserves it; nothing in the CLI's renderer resolution order suppresses fullscreen for a background worker. ⚠️ The *visual* confirmation is manual — `claude logs` returns a normalised snapshot, so no headless probe can tell the renderers apart | R-125, R-125a, R-620a · §3 |
+| S-11 | Can a dispatched session get `tui: fullscreen` **without** touching the user’s settings file? | ✅ **Resolved** — `--bg --settings '{"tui":"fullscreen"}'` is accepted, reaches `launch.args`, and is recorded in `respawnFlags` so Restart preserves it; nothing in the CLI's renderer resolution order suppresses fullscreen for a background worker. ⚠️ The *visual* confirmation is manual — `claude logs` returns a normalised snapshot, so no headless probe can tell the renderers apart | R-125, R-125, R-620a · §3 |
 | S-12 | What does a lost attach terminal look like after a restart, and can it be recognised? | ✅ **Resolved** — a renamed default shell, recognisable only by tab position | R-134, R-134c, R-134d · §6.1 (V-10, V-11) |
 | S-13 | Can a Docker sandbox host background sessions? | ⚠️ **Partly** — all commands work, but the sandbox stops 30 s after its last client. Conversations survive that; a running turn does not | Spec R-650…R-659 |
 

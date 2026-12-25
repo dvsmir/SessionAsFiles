@@ -1,3 +1,5 @@
+/** Specs: openspec/specs/security, openspec/specs/session-file */
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 

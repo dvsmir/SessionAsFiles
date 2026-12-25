@@ -1,6 +1,6 @@
 /**
  * Session lifecycle: create the file, stop, restart, delete, peek at logs, recover a dangling
- * binding (M1 step 9–10, R-140…R-153).
+ * binding (R-133, R-142, R-150…R-153, R-402).
  *
  * The rule that shapes all of it: the file and the job are separate things with separate lifetimes
  * (R-142, R-143). Deleting the file does not stop the job unless the user says so; stopping the job
@@ -55,7 +55,7 @@ export class Lifecycle {
     return choice && (await this.createFile(folder, choice));
   }
 
-  /** R-100/R-101. Create the file and open it; the session itself starts when the editor opens. */
+  /** R-115. Create the file and open it; the session itself starts when the editor opens. */
   async createFile(folder: vscode.Uri, sandbox?: SandboxChoice): Promise<vscode.Uri | undefined> {
     const name = await vscode.window.showInputBox({
       title: sandbox ? vscode.l10n.t('New session in sandbox {0}', sandbox.name) : vscode.l10n.t('New session'),
@@ -157,7 +157,7 @@ export class Lifecycle {
    *
    * What a restart re-reads is the reason people reach for it, so the dialog says it plainly: the
    * worker process starts again and reads the settings files afresh, but its *environment* is the
-   * supervisor's, frozen when the supervisor started (R-503, R-702) — a changed env var needs the
+   * supervisor's, frozen when the supervisor started (R-503) — a changed env var needs the
    * supervisor to go idle and self-exit, which this command does not do.
    *
    * An attached viewer is detached first and re-attached afterwards. What `respawn` does to a live
@@ -165,7 +165,7 @@ export class Lifecycle {
    * (S-3, S-5).
    *
    * A failed respawn re-attaches too, unless the listing no longer has the job; then the error says
-   * so and points at Recover (R-151). The sequence lives in `respawnKeepingViewer` (core/restart),
+   * so and points at Recover (R-153). The sequence lives in `respawnKeepingViewer` (core/restart),
    * where the unit suite drives it; this method supplies the I/O and turns the outcome into errors.
    */
   async restart(entry: SessionEntry): Promise<void> {

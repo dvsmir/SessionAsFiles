@@ -3,6 +3,8 @@
  *
  * The confirmation dialog names its target, so it is the evidence: `showWarningMessage` is replaced for
  * the test, records what it was asked, and answers "cancel" — nothing is ever restarted here.
+ *
+ * Spec: openspec/specs/commands-and-settings
  */
 
 import * as assert from 'assert';

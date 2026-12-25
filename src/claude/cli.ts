@@ -10,7 +10,7 @@
  *    listing call and every row question is answered from its result. Per-row subprocesses are
  *    forbidden (R-803).
  *  - `--bg` exits 0 even when the job fails to start, because that failure happens in the detached
- *    worker. Dispatch therefore returns a timestamp to resolve against, not a success flag (R-113,
+ *    worker. Dispatch therefore returns a timestamp to resolve against, not a success flag (R-222,
  *    S-10). The exception is a check that runs in the foreground before the hand-off — Claude Code's
  *    folder trust exits 1 — so a non-zero exit is a definite failure and a zero one proves nothing.
  */
@@ -38,7 +38,7 @@ import { runProcess, type RunResult } from './spawn';
 
 export type Capabilities = {
   version: string;
-  /** `agents --json` produced a parseable array. Without it there is no status at all (R-410). */
+  /** `agents --json` produced a parseable array. Without it there is no status at all (R-710). */
   agentsJson: boolean;
   executable: string;
   prefixArgs: string[];
@@ -95,7 +95,7 @@ export class ClaudeCli {
   }
 
   /**
-   * §9 capability probe. Positive checks only — the root command silently accepts unknown flags and
+   * The capability probe (cli-contract §9). Positive checks only — the root command silently accepts unknown flags and
    * `--help` omits real subcommands, so absence in help text proves nothing and is never consulted.
    */
   async probe(force = false): Promise<Capabilities> {

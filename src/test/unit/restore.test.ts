@@ -1,4 +1,8 @@
-/** Startup restoration (R-134, #8): which tab is our leftover, and which shell is not a client. */
+/**
+ * Startup restoration (R-134, #8): which tab is our leftover, and which shell is not a client.
+ *
+ * Spec: openspec/specs/closing-and-restoring
+ */
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

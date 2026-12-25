@@ -1,8 +1,8 @@
 /**
  * Opening a `.session` file. The file is registered as a custom editor so that a double-click in the
- * Explorer lands here instead of in a text editor (R-115), but the editor itself is a *placeholder*:
+ * Explorer lands here instead of in a text editor (R-100), but the editor itself is a *placeholder*:
  * it exists for the ~1–2 s in which the session is created and identified, then hands its tab over to
- * the attach terminal and disposes itself (R-116…R-119).
+ * the attach terminal and disposes itself (R-101, R-102).
  *
  * The placeholder is not decoration. It is the only surface that can show the exact command line
  * (R-118) and the only place a failure can be reported without a modal dialog, and because the
@@ -41,7 +41,7 @@ const WAIT_LIMIT_MINUTES = 5;
 type Outcome = 'opened' | 'blocked' | 'failed';
 
 type RunOptions = {
-  /** The user pressed a button: start even when `openAction` is `peek` (R-117). */
+  /** The user pressed a button: start even when `openAction` is `peek` (R-104). */
   userAsked?: boolean;
   /** A re-attempt while waiting: no progress flicker, and a trust refusal is not rendered. */
   quiet?: boolean;
@@ -172,7 +172,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
         return 'failed';
       }
 
-      // Already attached: reveal what exists and give the tab back (R-121).
+      // Already attached: reveal what exists and give the tab back (R-101).
       const existing = this.attachments.attachmentForFile(document.uri);
       if (existing) {
         existing.terminal.show(false);
@@ -181,7 +181,7 @@ export class SessionEditorProvider implements vscode.CustomTextEditorProvider {
       }
 
       if (!entry.id && !options.userAsked && config.openAction(document.uri) === 'peek') {
-        // R-117's opt-out: the user does not want *opening* a file to start an agent. Its button is
+        // R-104's opt-out: the user does not want *opening* a file to start an agent. Its button is
         // the explicit request, so it passes `userAsked` and gets past this check.
         this.fail(panel, vscode.l10n.t('This session has not started yet.'), {
           retryLabel: vscode.l10n.t('Start session'),

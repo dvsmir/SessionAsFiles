@@ -23,22 +23,24 @@ context: |
   Developed and tested on Windows 11. macOS and Linux are meant to work and are untested.
 
   Where knowledge lives:
-  - `openspec/specs/`: required behaviour, for the areas that have been moved here.
-  - `Spec.md`: required behaviour for all other areas, numbered R-###. Code and tests cite the numbers.
+  - `openspec/specs/`: what the extension does today. Requirement headings start with a number, as in
+    `R-130 Closing a tab does not stop the session`. Code and tests cite the numbers.
+  - `openspec/changes/`: what is specified and not built yet.
+  - `docs/product.md`: origin, concepts, non-goals, decisions, targets, roadmap.
   - `docs/cli-contract.md`: verified facts about the Claude Code CLI and VS Code.
   - `docs/architecture.md`: how it is built. `.spikes/S-*.md`: the measurements behind the facts.
 
 rules:
   proposal:
-    - List the R-### requirements in Spec.md that the change touches, or say there are none
+    - List the R-### requirements that the change adds, changes or removes
     - Name the GitHub issue if there is one
   specs:
-    - Before writing, read the parts of Spec.md on the same topic
-    - A requirement has one home. When a change alters one that is in Spec.md, write it in the capability's spec as an added requirement and keep its R-### number in the text
-    - Leave requirements that the change does not touch in Spec.md
+    - Before writing, read the specs on the same topic, and the changes in progress that touch it
+    - Start each requirement heading with its number. A new requirement takes a free number near related ones; a number is never used for something else. Requirements that belong closely together may share one
+    - Specs say what is observable. Reasons go to design.md or docs/product.md, measurements to docs/cli-contract.md
   design:
     - Behaviour of the CLI, sbx or VS Code that is not in docs/cli-contract.md is an assumption. Say so, and plan a spike for it
   tasks:
-    - Replace each requirement that moved out of Spec.md with a pointer to its new spec
+    - Name the spec in the header comment of a new test file, and cite the number in the test
     - Pure logic gets unit tests; behaviour that depends on a real CLI or terminal gets an integration test
     - End with lint, unit and integration tests, and a CHANGELOG entry

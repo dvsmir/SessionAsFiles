@@ -2,6 +2,8 @@
  * Activation smoke test. Cheap, and it catches the class of mistake that is invisible until F5: a
  * command contributed in the manifest but never registered, or an activation path that throws before
  * anything is wired up.
+ *
+ * Spec: openspec/specs/commands-and-settings
  */
 
 import * as assert from 'assert';

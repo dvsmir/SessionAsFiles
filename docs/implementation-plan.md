@@ -1,7 +1,10 @@
 # Implementation plan
 
-Sequenced work for [Spec.md](../Spec.md), grounded in [cli-contract.md](cli-contract.md) and
-[architecture.md](architecture.md).
+How the extension was planned up to version 0.2, grounded in [cli-contract.md](cli-contract.md) and
+[architecture.md](architecture.md). It is kept for the reasoning, the test plan and the open questions. New work is
+planned in [openspec/changes](../openspec/changes/). "The spec" and its § numbers here mean the former `Spec.md`
+(`git show fcc89e3:Spec.md`); the `R-nnn` numbers are still valid in [openspec/specs](../openspec/specs/), see
+[product.md](product.md#requirement-numbers).
 
 ---
 

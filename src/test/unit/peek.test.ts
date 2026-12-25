@@ -1,4 +1,8 @@
-/** The session's words in a notification and in the snapshot (R-331). */
+/**
+ * The session's words in a notification and in the snapshot (R-331).
+ *
+ * Specs: openspec/specs/notifications, openspec/specs/session-lifecycle
+ */
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

@@ -3,6 +3,8 @@
  * relocates the entire tree, and the transcript directory mangles **dots as well as separators** —
  * S-4 corrected a separators-only reading of I-6, which silently misses `first.last`, `.config`, and
  * every versioned folder name.
+ *
+ * Spec: openspec/specs/claude-code-cli
  */
 
 import assert from 'node:assert/strict';

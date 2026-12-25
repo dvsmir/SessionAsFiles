@@ -1,7 +1,7 @@
 /**
- * The working directory a session runs in (R-104, spec §7 `cwdStrategy`). It is decided once, at
+ * The working directory a session runs in (R-116, `cwdStrategy`). It is decided once, at
  * dispatch, and thereafter it is the row's own `cwd` that matters — the file can be moved afterwards
- * and the job does not follow (R-142).
+ * and the job does not follow (R-140).
  */
 
 import * as fs from 'fs/promises';
@@ -43,7 +43,7 @@ async function findGitRoot(start: string): Promise<string | undefined> {
 }
 
 /**
- * R-105. A session outside every workspace folder runs an agent somewhere the user did not open, so it
+ * R-117. A session outside every workspace folder runs an agent somewhere the user did not open, so it
  * needs either the setting or an explicit confirmation. Checked at dispatch only — an existing job's
  * cwd is a fact, not a decision.
  */

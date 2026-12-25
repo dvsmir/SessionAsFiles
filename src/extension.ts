@@ -3,7 +3,7 @@
  *
  *  - Activation spawns nothing by itself. `claude` is resolved and probed on first *use*, so a
  *    workspace that merely contains a `.session` file costs a few milliseconds and no subprocess
- *    (R-410, §11). The one exception is a session that was open when the window closed and whose
+ *    (R-810, R-811). The one exception is a session that was open when the window closed and whose
  *    terminal VS Code did not bring back: it is attached again (R-134).
  *  - An untrusted workspace gets the read-only half of the extension: no dispatch, no attach, no
  *    process of any kind, because a `.session` file is a file that starts an agent (R-600).

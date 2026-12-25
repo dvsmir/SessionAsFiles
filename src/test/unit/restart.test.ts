@@ -1,7 +1,9 @@
 /**
- * Restart Session's respawn sequence (R-503, #2). The failure this guards against is a quiet one: a
+ * Restart Session's respawn sequence (R-153, #2). The failure this guards against is a quiet one: a
  * refused `respawn` closed the user's terminal and nothing reopened it. Each step is a fake that
  * records its name, so every test states the exact order of what happened and what did not.
+ *
+ * Spec: openspec/specs/session-lifecycle
  */
 
 import assert from 'node:assert/strict';
@@ -88,7 +90,7 @@ test('#2: a failed respawn brings the viewer back when the job is still listed',
   assert.deepEqual(calls, ['detach', 'respawn', 'stillListed', 'reattach']);
 });
 
-test('a failed respawn does not re-attach to a job the listing no longer has (R-151)', async () => {
+test('a failed respawn does not re-attach to a job the listing no longer has (R-153)', async () => {
   const { steps, calls } = harness({ respawn: REFUSED, listed: false });
   const outcome = await respawnKeepingViewer(steps);
   assert.deepEqual(outcome, { kind: 'respawn-failed', detail: 'supervisor refused respawn', viewer: 'job-gone' });

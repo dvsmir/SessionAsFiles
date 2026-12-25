@@ -2,6 +2,8 @@
  * Naming (R-112, R-122, R-122a, R-141). `sanitiseJobName` guards an argv position; `uniqueTerminalName`
  * guards the *restoration key* — after a window reload the terminal name is the only property left of
  * an attachment (V-5), so a duplicate name is a correctness bug and not a cosmetic one.
+ *
+ * Specs: openspec/specs/session-creation, openspec/specs/attached-terminal
  */
 
 import assert from 'node:assert/strict';

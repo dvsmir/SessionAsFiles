@@ -1,5 +1,5 @@
 /**
- * The respawn half of Restart Session (R-503), with its I/O passed in so the unit suite can drive it
+ * The respawn half of Restart Session (R-153), with its I/O passed in so the unit suite can drive it
  * without an extension host. The confirmation before it and the notification after it stay in
  * `Lifecycle.restart`. What is here is the part that is easy to get subtly wrong: the order in which
  * the viewer is closed and reopened, and whether it comes back when `respawn` fails (#2).

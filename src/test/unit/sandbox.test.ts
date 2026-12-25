@@ -1,4 +1,8 @@
-/** Sessions in Docker sandboxes: what a file may name, and what the listing means (R-650…R-659, #5). */
+/**
+ * Sessions in Docker sandboxes: what a file may name, and what the listing means (R-650…R-659, #5).
+ *
+ * Spec: openspec/specs/docker-sandbox
+ */
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

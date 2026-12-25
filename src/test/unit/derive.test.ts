@@ -3,6 +3,8 @@
  * `blocked` is overloaded and renders neutrally (R-305), a missing `pid` means parked and never dead
  * (R-303), and "awaiting first prompt" comes from extension-side facts because `--json` has no field
  * for it (R-302).
+ *
+ * Spec: openspec/specs/session-status
  */
 
 import assert from 'node:assert/strict';

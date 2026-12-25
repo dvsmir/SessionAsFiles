@@ -1,6 +1,8 @@
 /**
  * Runnable fixes (R-504). A remedy becomes an argv array for a terminal, and it can arrive as a command
  * argument from any caller, so the builder is a closed set and the parser trusts nothing.
+ *
+ * Spec: openspec/specs/errors
  */
 
 import assert from 'node:assert/strict';

@@ -42,7 +42,7 @@ export async function reportError(log: Logger, error: unknown, context?: string)
   }
 }
 
-/** Long-running work gets a notification-area progress bar, never a blocking modal (R-503). */
+/** Long-running work gets a notification-area progress bar, never a blocking modal. */
 export function withProgress<T>(
   title: string,
   task: (token: vscode.CancellationToken) => Promise<T>,

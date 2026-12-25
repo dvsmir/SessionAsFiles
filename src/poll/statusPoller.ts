@@ -1,17 +1,17 @@
 /**
- * The status loop (R-400…R-411). One `claude agents --json --all` per tick, never two at once, and
+ * The status loop (R-800…R-805). One `claude agents --json --all` per tick, never two at once, and
  * never one per session: the listing costs ~430 ms of which ~693 ms is process startup, so per-row
  * subprocesses would turn a status view into a load generator (R-803).
  *
  * Cadence follows attention, not sessions: 4 s while something is working or a terminal is attached,
- * 15 s otherwise, and **nothing at all** while the window is unfocused (R-401) — a background window
+ * 15 s otherwise, and **nothing at all** while the window is unfocused (R-801) — a background window
  * polling every 4 s is a battery bug. Focus returning polls immediately, so the pause is invisible.
  *
  * Sessions in Docker sandboxes are read alongside, one listing per sandbox that is in use, and this is
  * where a sandbox is kept running or let go (R-655). Their job files cannot be watched, so while a
  * sandbox is held the loop goes on in an unfocused window, at the idle interval.
  *
- * `~/.claude/jobs` is watched purely as a *trigger* (R-403, Tier 2): it makes the common case feel
+ * `~/.claude/jobs` is watched purely as a *trigger* (R-802, Tier 2): it makes the common case feel
  * instant without becoming a source of truth, and losing it costs only latency.
  */
 
@@ -69,7 +69,7 @@ export class StatusPoller implements vscode.Disposable {
     this.trigger('activation');
   }
 
-  /** Coalesced kick: many file events in a burst produce one poll (R-403). */
+  /** Coalesced kick: many file events in a burst produce one poll (R-802). */
   trigger(reason: string): void {
     if (this.disposed) {
       return;
@@ -85,7 +85,7 @@ export class StatusPoller implements vscode.Disposable {
 
   private async poll(reason: string): Promise<void> {
     if (this.disposed || this.inFlight) {
-      // R-400: one listing in flight at a time. The next tick will pick up whatever changed.
+      // R-800: one listing in flight at a time. The next tick will pick up whatever changed.
       return;
     }
     if (this.registry.all().every((entry) => !entry.id)) {
@@ -170,7 +170,7 @@ export class StatusPoller implements vscode.Disposable {
 
   private nextInterval(): number | undefined {
     if (this.failures > 0) {
-      // Exponential backoff with frozen decorations (R-502): 2 s, 4 s, 8 s … capped at a minute.
+      // Exponential backoff with frozen decorations (R-805, R-502): 2 s, 4 s, 8 s … capped at a minute.
       return Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (this.failures - 1));
     }
     if (!vscode.window.state.focused) {

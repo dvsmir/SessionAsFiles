@@ -1,6 +1,8 @@
 /**
  * Notification rules (R-330…R-333). The failure modes are all "too many": a toast on the first poll,
  * a toast after every reload, ten toasts when ten sessions finish together. Each one is a rule here.
+ *
+ * Specs: openspec/specs/notifications, openspec/specs/explorer-badges
  */
 
 import assert from 'node:assert/strict';
@@ -86,7 +88,7 @@ test('nothing else is ever a toast: going back to work, idling, stopping (R-330)
     assert.equal(announces('working', 'idle', level), undefined);
     assert.equal(announces('working', 'stopped', level), undefined, 'the user stopped it');
     assert.equal(announces('done', 'working', level), undefined);
-    assert.equal(announces('working', 'dangling', level), undefined, 'the job vanished — R-150, not a toast');
+    assert.equal(announces('working', 'dangling', level), undefined, 'the job vanished — R-151, not a toast');
   }
 });
 

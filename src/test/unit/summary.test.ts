@@ -2,6 +2,8 @@
  * The status bar text (R-320, R-321, R-307): hidden at zero, a weak spinner while something runs,
  * the `!` count as a fact, and the prominent warning background only for a question the user has
  * not looked at yet.
+ *
+ * Spec: openspec/specs/status-bar
  */
 
 import assert from 'node:assert/strict';

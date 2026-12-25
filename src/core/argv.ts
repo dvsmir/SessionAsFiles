@@ -47,7 +47,7 @@ function flagValue(value: string | null | undefined): string | undefined {
   const trimmed = value.trim();
   if (trimmed === '' || trimmed.startsWith('-')) {
     // A value that looks like a flag would be consumed as one. Drop it rather than pass it on: the
-    // root command silently accepts unknown flags, so a mistake here would fail *invisibly* (§9).
+    // root command silently accepts unknown flags, so a mistake here would fail *invisibly* (cli-contract §9).
     return undefined;
   }
   return trimmed;
@@ -55,7 +55,7 @@ function flagValue(value: string | null | undefined): string | undefined {
 
 /**
  * `claude --bg` with no prompt — the creation path (R-110, R-111). No prompt is ever synthesised
- * (R-103, R-630).
+ * (R-103, R-631).
  */
 export function buildDispatchArgs(name: string, defaults: DispatchDefaults): string[] {
   const args = ['--bg', '--name', name];
@@ -148,7 +148,7 @@ export function buildLogsArgs(jobId: string): string[] {
 
 /**
  * The interactive agent view narrowed to one folder — where a job that could not be identified after
- * dispatch can be found by eye (spec §5.11, `RESOLVE_TIMEOUT`). The folder is the extension's own
+ * dispatch can be found by eye (R-504, `RESOLVE_TIMEOUT`). The folder is the extension's own
  * dispatch cwd, so it is absolute; anything that could read as a flag is refused, not passed.
  */
 export function buildAgentViewArgs(cwd: string): string[] {

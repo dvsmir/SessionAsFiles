@@ -2,6 +2,8 @@
  * Argument construction — the security-critical layer (R-610…R-621). These tests exist because the
  * spawn site cannot defend itself: by the time an argv array reaches `spawn`, a bad element is already
  * a command.
+ *
+ * Specs: openspec/specs/security, openspec/specs/session-creation
  */
 
 import assert from 'node:assert/strict';
@@ -17,7 +19,7 @@ import {
   renderCommand,
 } from '../../core/argv';
 
-test('a bare dispatch is --bg plus the name, and no prompt (R-103, R-111, R-630)', () => {
+test('a bare dispatch is --bg plus the name, and no prompt (R-103, R-111, R-631)', () => {
   assert.deepEqual(buildDispatchArgs('fix-token-refresh', {}), ['--bg', '--name', 'fix-token-refresh']);
 });
 
@@ -39,7 +41,7 @@ test('settings become flags only when they are usable values', () => {
   assert.deepEqual(buildDispatchArgs('x', { model: '   ' }), ['--bg', '--name', 'x']);
   assert.deepEqual(buildDispatchArgs('x', { model: null, effort: null, agent: null }), ['--bg', '--name', 'x']);
   // A value that looks like a flag would be parsed as one, and the root command accepts unknown
-  // flags silently — so it is dropped rather than passed on (§9).
+  // flags silently — so it is dropped rather than passed on (cli-contract §9).
   assert.deepEqual(buildDispatchArgs('x', { model: '--dangerously-skip-permissions' }), ['--bg', '--name', 'x']);
   assert.deepEqual(buildDispatchArgs('x', { agent: '-rf' }), ['--bg', '--name', 'x']);
 });

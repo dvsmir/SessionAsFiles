@@ -50,7 +50,7 @@ export type SessionEntry = {
   seen: boolean;
   /** Dispatch/attach working directory for this file, by the configured strategy. */
   cwd: string;
-  /** Tier 2 progress text for the tooltip only (R-802). Never affects the badge. */
+  /** Tier 2 progress text for the tooltip only (R-711). Never affects the badge. */
   detail?: string;
   /** Set when the first line is neither empty nor an id (R-212). */
   problem?: string;
@@ -318,7 +318,7 @@ export class SessionRegistry implements vscode.Disposable {
   }
 
   /**
-   * R-163: background jobs running in this workspace that no `.session` file references. Offered as
+   * R-312 (proposed in openspec/changes/add-sessions-view): background jobs running in this workspace that no `.session` file references. Offered as
    * "Bind to a new file", never adopted silently.
    */
   orphanRows(): AgentRow[] {
@@ -334,7 +334,7 @@ export class SessionRegistry implements vscode.Disposable {
     );
   }
 
-  /** Rows in the same cwd with the same name — used by dangling recovery to offer a rebind (R-151). */
+  /** Rows in the same cwd with the same name — used by dangling recovery to offer a rebind (R-150). */
   candidatesFor(entry: SessionEntry): AgentRow[] {
     return this.rows.filter(
       (row) =>

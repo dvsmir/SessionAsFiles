@@ -2,6 +2,8 @@
  * The `agents --json --all` parser and the R-222 binding filter. Every assertion here corresponds to
  * something S-10 measured; the three hazards are called out by name because each of them, on its own,
  * silently prevents any dispatch from ever binding.
+ *
+ * Specs: openspec/specs/session-creation, openspec/specs/claude-code-cli
  */
 
 import assert from 'node:assert/strict';
@@ -64,7 +66,7 @@ test('only background rows survive; interactive rows have no id (I-5)', () => {
   );
 });
 
-test('empty and wrapped payloads (contract §5)', () => {
+test('empty and wrapped payloads (cli-contract §5)', () => {
   assert.deepEqual(parseAgentRows(''), []);
   assert.deepEqual(parseAgentRows('   \n'), []);
   assert.deepEqual(parseAgentRows('[]'), []);

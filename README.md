@@ -206,7 +206,8 @@ refusal fails a test, not a user.
 Changes are planned with [OpenSpec](https://github.com/Fission-AI/OpenSpec). In Claude Code, run
 `/openspec-propose "your idea"`, review the proposal in `openspec/changes/`, then `/openspec-apply-change`,
 and `/openspec-archive-change` when it is done. `openspec/config.yaml` holds the project's rules.
-Requirements from before OpenSpec are in [Spec.md](Spec.md) and move over when a change alters them.
+What the extension does is in [openspec/specs](openspec/specs/), and why it is the way it is in
+[docs/product.md](docs/product.md).
 
 ## How it talks to Claude Code
 
@@ -221,5 +222,5 @@ argv only, `shell: false`, always. The only value taken from a file that can rea
 6–8 character hex id.
 
 `docs/cli-contract.md` records what was measured about the CLI and what is still unknown;
-`docs/architecture.md` records how the extension is built; `Spec.md` is the requirement list the
-`R-nnn` numbers in the source refer to.
+`docs/architecture.md` records how the extension is built. The `R-nnn` numbers in the source are in the
+headings of `openspec/specs/`.

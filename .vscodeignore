@@ -19,7 +19,6 @@ esbuild.js
 eslint.config.mjs
 tsconfig.json
 package-lock.json
-Spec.md
 **/*.map
 **/*.ts
 # `npm run package` writes into dist/, which ships — without this, each build would carry the

@@ -1,5 +1,5 @@
 /**
- * Tier 2: files under `~/.claude`. Allowed for exactly four things (cli-contract §8, R-704):
+ * Tier 2: files under `~/.claude`. Allowed for exactly four things (cli-contract §8, R-711):
  * triggering a poll, enriching a tooltip, answering "does a transcript exist yet?", and recovering a
  * dangling UUID. Never for displayed state, never for identity. Every read fails soft — a missing or
  * malformed file degrades to "no extra information", never to an error.
@@ -15,7 +15,7 @@ import type { Logger } from '../log';
 export type JobStateFile = {
   /** Advisory "what this job is waiting for" text. May only ever promote to needs-input (R-305). */
   needs?: string;
-  /** Free-form progress text for the tooltip (R-802). */
+  /** Free-form progress text for the tooltip (R-711). */
   detail?: string;
   sessionId?: string;
   updatedAt?: number;
@@ -72,7 +72,7 @@ export class Tier2 {
   }
 
   /**
-   * Watch the jobs directory as a *poll trigger* (R-403). Failure is silently accepted: without it the
+   * Watch the jobs directory as a *poll trigger* (R-802). Failure is silently accepted: without it the
    * interval poll still shows everything, just later.
    */
   watchJobs(onChange: () => void): { dispose(): void } {

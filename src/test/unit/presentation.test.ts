@@ -7,6 +7,8 @@
  * way: a working session that gains colour and starts to look like an alert, and a working session
  * that loses its dot and disappears from the tree altogether. Neither is something a screenshot
  * review catches reliably.
+ *
+ * Specs: openspec/specs/explorer-badges, openspec/specs/accessibility
  */
 
 import assert from 'node:assert/strict';
