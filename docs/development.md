@@ -62,9 +62,17 @@ Two things worth knowing:
 
 ## Publishing to the Marketplace
 
-1. Raise the version in `package.json` and `package-lock.json`, and add a CHANGELOG entry.
-2. Run the tests, then `npm run package`.
-3. Upload `dist/session-files.vsix` at <https://marketplace.visualstudio.com/manage/publishers/dvsmir>.
+1. Raise the version in `package.json` and `package-lock.json`, and add a CHANGELOG entry. A published version
+   number cannot be used again.
+2. Run the integration tests here. GitHub cannot: they need a signed-in Claude Code.
+3. Push to `main`, then start the **Publish** workflow: on GitHub under Actions, or with
+   `gh workflow run publish.yml`. With `-f publish=false` it only tests and packages.
+
+The workflow (`.github/workflows/publish.yml`) runs lint and the unit tests, packages, and publishes. It uses
+[Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension), so there is no
+token. The policy is on the [publisher page](https://marketplace.visualstudio.com/manage/publishers/dvsmir) and names
+the repository and the workflow file. If the workflow does not work, run `npm run package` and upload
+`dist/session-files.vsix` on that page.
 
 ## Tests
 

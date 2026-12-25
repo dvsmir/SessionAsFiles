@@ -1,0 +1,56 @@
+# Publishes the version in package.json to the Visual Studio Marketplace. Started by hand only.
+# There is no token: a Trusted Publishing policy of the publisher `dvsmir` names this repository and
+# this file, so renaming the file breaks publishing. See docs/development.md.
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to the Marketplace (otherwise only test and package)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:unit
+      - run: npm run package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vsix
+          path: dist/session-files.vsix
+          if-no-files-found: error
+
+  # Separate, so that only this job can ask for the Marketplace credential, and no build or test runs in it.
+  publish:
+    needs: package
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: vsix
+          path: dist
+      - run: npx vsce publish --oidc --packagePath dist/session-files.vsix

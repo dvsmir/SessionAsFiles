@@ -9,6 +9,7 @@
 openspec/**
 .idea/**
 .git*
+.github/**
 docs/**
 # The repo's own session file(s) are local state, not part of the extension.
 **/*.session
