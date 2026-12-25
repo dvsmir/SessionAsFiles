@@ -2,7 +2,7 @@
   "name": "session-files",
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "license": "MIT",
   "publisher": "session-files",
   "private": true,
@@ -33,6 +33,33 @@
     "workspaceContains:**/*.session"
   ],
   "contributes": {
+    "languages": [
+      {
+        "id": "session-file",
+        "aliases": [
+          "%language.session%"
+        ],
+        "extensions": [
+          ".session"
+        ],
+        "icon": {
+          "light": "./media/session-light.svg",
+          "dark": "./media/session-dark.svg"
+        }
+      }
+    ],
+    "colors": [
+      {
+        "id": "sessionFiles.needsInputForeground",
+        "description": "%color.needsInput%",
+        "defaults": {
+          "dark": "#FF79C6",
+          "light": "#BE185D",
+          "highContrast": "#FF9AD5",
+          "highContrastLight": "#9D0B49"
+        }
+      }
+    ],
     "customEditors": [
       {
         "viewType": "sessionFiles.session",
@@ -376,6 +403,20 @@
           "scope": "resource",
           "markdownDescription": "%config.decorations.level%"
         },
+        "sessionFiles.decorations.style": {
+          "type": "string",
+          "enum": [
+            "dots",
+            "symbols"
+          ],
+          "enumDescriptions": [
+            "%config.decorations.style.dots%",
+            "%config.decorations.style.symbols%"
+          ],
+          "default": "dots",
+          "scope": "resource",
+          "markdownDescription": "%config.decorations.style%"
+        },
         "sessionFiles.decorations.propagateToFolders": {
           "type": "boolean",
           "default": true,
@@ -494,7 +535,7 @@
     "test:unit": "npm run compile && node --test \"out/test/unit/**/*.test.js\"",
     "test:integration": "npm run compile && npm run bundle && node out/test/runIntegration.js",
     "test": "npm run lint && npm run test:unit",
-    "package": "vsce package --no-dependencies --allow-missing-repository --out dist/session-files.vsix",
+    "package": "vsce package --no-dependencies --allow-missing-repository --baseImagesUrl https://github.com/dvsmir/SessionAsFiles/raw/main --out dist/session-files.vsix",
     "install:local": "code --install-extension dist/session-files.vsix --force"
   },
   "devDependencies": {

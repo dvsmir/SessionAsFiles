@@ -6,7 +6,7 @@
 import * as vscode from 'vscode';
 
 import { TUI_MODES, type DispatchDefaults, type TuiMode } from './core/argv';
-import { DECORATION_LEVELS, type DecorationLevel } from './core/presentation';
+import { DECORATION_LEVELS, DECORATION_STYLES, type DecorationLevel, type DecorationStyle } from './core/presentation';
 import { NOTIFICATION_LEVELS, type NotificationLevel } from './core/transitions';
 import type { LogLevel } from './log';
 
@@ -88,12 +88,14 @@ export const config = {
   decorations(resource?: vscode.Uri): {
     enabled: boolean;
     level: DecorationLevel;
+    style: DecorationStyle;
     propagateToFolders: boolean;
   } {
     const c = scoped(resource);
     return {
       enabled: c.get<boolean>('decorations.enabled') ?? true,
       level: str(c, 'decorations.level', DECORATION_LEVELS, 'progress'),
+      style: str(c, 'decorations.style', DECORATION_STYLES, 'dots'),
       propagateToFolders: c.get<boolean>('decorations.propagateToFolders') ?? true,
     };
   },

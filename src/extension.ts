@@ -77,7 +77,7 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
   const attachments = new AttachmentManager(log, cli, context);
   const dispatcher = new Dispatcher(log, cli, store, registry, context, sandboxes);
   const lifecycle = new Lifecycle(log, cli, store, registry, attachments, dispatcher, tier2, context, sandboxes);
-  const decorations = new SessionDecorationProvider(registry);
+  const decorations = new SessionDecorationProvider(log, registry, attachments, context);
   const attention = new AttentionTracker(log, registry, attachments, context);
   const statusBar = new SessionStatusBar(registry);
   const poller = new StatusPoller(log, cli, registry, tier2, attachments, sandboxes);

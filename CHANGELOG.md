@@ -6,6 +6,21 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-25
+
+### Added
+
+- The tab of an open session shows its state, with the same sign as its file.
+- Session files have a chat icon.
+- `sessionFiles.decorations.style`: `symbols` shows `!`, `✕`, `✓` and `●` instead of coloured dots.
+
+### Changed
+
+- The signs in the Explorer are coloured dots, which are not easily taken for git's: 🟡 needs input,
+  🔵 works, 🟢 finished, 🔴 failed. Only a session that needs input colours a name, that of its file and of
+  the folders around it, in pink (`sessionFiles.needsInputForeground`), also when git marks them.
+- The sign of a question stays until the question is answered. Before, it went away after a look.
+
 ## [0.2.3] — 2026-12-25
 
 ### Removed

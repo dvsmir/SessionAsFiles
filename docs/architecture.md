@@ -67,9 +67,8 @@ The user sees one tab that becomes a live session. Consequences accepted:
 
 - The tab is a terminal afterwards, so it is *not* re-openable via `Open With` and does not appear as
   a dirty editor. Reopening the file re-runs step 1–4 and reveals the existing terminal (R-130).
-- Terminal icons, colours and names are immutable after creation, so the tab carries no state at all
-  — not even a snapshot, which would go stale and mislead. Live state lives in the Explorer badge, the
-  status bar item and notifications (R-122, R-306, R-320, R-330).
+- Terminal icons, colours and names are immutable after creation (R-122). The state is on the tab as a
+  file decoration, the same one the file has in the Explorer (R-309, §5).
 - `Open With → Text Editor` and `Sessions: Edit Session File` always reach the raw file — one line of
   hex, plus whatever inert notes you keep below it (R-100, R-213).
 
@@ -222,9 +221,9 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
                        ┌────────────────┬───────────────────┼──────────────┐
                        ▼                ▼                   ▼              ▼
                   Decorations       Tree rows          Status bar    Notifications
-                (diffed; weak      (grouped, all      (counts;      (transitions
-                 dot for work,      states)            weak spin,    into a question
-                 loud for a                            loud bg)      or an ending)
+                (diffed; dots      (grouped, all      (counts;      (transitions
+                 and tabs,          states)            weak spin,    into a question
+                 pink for a                            loud bg)      or an ending)
                  request)
 ```
 
@@ -236,12 +235,13 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
   run serially or concurrently. This is why the row detail comes from a file read rather than
   `claude logs` (R-311), and why nothing in the pipeline may grow a per-row subprocess.
 - Watching `~/.claude` is a *trigger* only (Tier 2). Watch failure → timers alone, logged once.
-- **The Explorer speaks at two volumes** (R-306). Each state carries an `attention` tier in
-  `core/presentation.ts`: `question` and `finished` are prominent (coloured badge), `progress` is weak
-  (`●` in `foreground`, so the label keeps its colour), `none` is silent. `decorations.level` picks
-  how much is shown — `progress` (default: prominent + the dot), `attention` (prominent only), `all`.
+- **Only a question colours a name** (R-306). A badge has the colour of its label, so the states are
+  characters with a colour of their own (🟡 🔴 🟢 🔵), or signs with different shapes
+  (`decorations.style`). Each state carries an `attention` tier in `core/presentation.ts`: `question`,
+  `finished`, `progress` or `none`. `decorations.level` picks how much is shown — `progress` (default:
+  all but `none`), `attention` (without `progress`), `all`.
   Folders mirror files at the default, worst state first, with the priority order arranged so the
-  prominent tier always outranks the weak one (`done` before `working`); at `attention` a folder rolls
+  sessions that want the user always come first (`done` before `working`); at `attention` a folder rolls
   up questions only. The decision is two pure predicates plus a rollup (`badgesFile`, `badgesFolder`,
   `rollup`), unit tested without an extension host. A settings change repaints every decorated URI
   directly, since the poll that follows only fires for changed states (R-410).
@@ -253,9 +253,17 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
   in when looked at (`workspaceState`), reconciled per change by the pure `reconcileViewed` — a match
   after a reload restores the flag, a different informed state forgets it, an uninformed state
   (`dangling` before the first poll) leaves it alone. Consumers read `seen` through `effectiveAttention`:
-  a seen question or ending renders as `none` at `progress`/`attention`, the dot is untouched, and
-  `level: all` ignores it.
-- **The status bar is the tab's stand-in** (R-320, R-122). `core/summary.ts` turns the states into
+  a seen ending renders as `none` at `progress`/`attention`, a question and work are untouched, and
+  `level: all` ignores it. The status bar's background goes away for a seen question.
+- **Tabs are matched by order** (R-309, S-16). VS Code asks the provider about `vscode-terminal:/<ws>/<n>`,
+  and the API does not tell a terminal's number. `core/tabMatch.ts` finds it: one new tab and one new
+  number belong together; otherwise the provider is registered again, and VS Code asks about all tabs in
+  the order of `window.tabGroups`, followed by the panel's own list in a window that was just loaded.
+  When the counts do not fit, there is no match and no sign. `ui/terminalTabs.ts` collects the input.
+- **The provider registers again after git** (R-306, `ui/gitDecorations.ts`), because the one registered
+  last decides the colour of a name. On a folder with changed files VS Code shows git's dot in place of
+  every badge, so a question also colours the folder's name (R-301).
+- **The status bar speaks for all sessions** (R-320). `core/summary.ts` turns the states into
   `$(sparkle) 3 · $(sync~spin) 2 · 1!`; `ui/statusBar.ts` renders it and takes the warning background
   only while something needs input. Click → `sessionFiles.showSessions`, a quick pick most urgent first.
 - `POLL_FAILED` → backoff 2 s → 60 s, status bar `$(warning)`, decorations **frozen** with a "stale
@@ -419,6 +427,6 @@ alarms, and one of them (eviction) fires every time the user attaches from a sec
 - `engines.vscode ^1.90.0`; `extensionKind: ["workspace"]`; `capabilities.untrustedWorkspaces:
   "limited"`; activation strictly lazy (R-810).
 - Contributions: `customEditors` (`*.session`, `priority: default`), `views` + `viewsContainers`,
-  `commands`, `menus`, `configuration`, `colors` for badge tokens, `l10n`.
+  `commands`, `menus`, `configuration`, `colors` (the name of a waiting session), `languages` (the file icon), `l10n`.
 - CI: lint → typecheck → unit → fake-CLI integration → real-CLI integration (matrix) → package →
   publish on tag via `vsce` with an OIDC-authenticated token.

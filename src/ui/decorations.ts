@@ -1,16 +1,14 @@
 /**
- * Explorer badges (R-300…R-303, R-306, R-800…R-804). The Explorer is the whole point of the feature:
- * it is where a session file is *seen*, so the badge is the product's status bar.
+ * The signs on session files, their folders and their tabs (R-300…R-303, R-306, R-309, R-800…R-804).
+ * One provider answers for all of them, so a tab never disagrees with its file.
  *
- * Three deliberate choices:
- *  - Two volumes (R-306). A session that wants you — a question, or an ending — gets a coloured badge
- *    the eye lands on. A session that is merely working gets a weak one: a small dot in the ordinary
- *    label colour, enough to see that it is still going, not enough to watch. Nothing else is badged
- *    unless the user asks for the whole vocabulary.
+ * Deliberate choices:
+ *  - Only a question colours the name (R-306). Every other state is a dot beside a name that looks as
+ *    usual, because green and yellow names already mean something to version control.
  *  - Folder aggregation is computed here rather than left to `FileDecoration.propagate`, because the
  *    aggregate must be the *highest-priority* state among the sessions inside, not whichever child VS
- *    Code happens to bubble up first (R-301). A collapsed folder therefore shows the most urgent thing
- *    inside it, in the same two volumes.
+ *    Code happens to bubble up first (R-301). A question inside colours
+ *    the name of the folder too.
  *  - When polling fails, the last known badge stays and the tooltip says since when it is stale
  *    (R-502). Blanking the badges would read as "all sessions ended".
  */
@@ -19,39 +17,78 @@ import * as vscode from 'vscode';
 
 import type { DerivedState } from '../core/derive';
 import type { DecorationLevel } from '../core/presentation';
-import { badgesFile, comparePriority, PARKED_TOOLTIP, presentDerived, rollup } from '../core/presentation';
+import { badgesFile, comparePriority, type DecorationStyle, PARKED_TOOLTIP, present, rollup } from '../core/presentation';
 import { config } from '../config';
 import { samePath } from '../core/rows';
+import type { AttachmentManager } from '../attach/attachmentManager';
+import type { Logger } from '../log';
 import type { SessionEntry, SessionRegistry } from '../model/registry';
+import { onGitDecorations } from './gitDecorations';
+import { TerminalTabs } from './terminalTabs';
+
+const WINDOW_KEY = 'sessionFiles.window';
 
 export class SessionDecorationProvider implements vscode.FileDecorationProvider, vscode.Disposable {
   private readonly emitter = new vscode.EventEmitter<vscode.Uri[]>();
   private readonly disposables: vscode.Disposable[] = [];
+  private readonly tabs: TerminalTabs;
+  private registration: vscode.Disposable | undefined;
 
   readonly onDidChangeFileDecorations = this.emitter.event;
 
-  constructor(private readonly registry: SessionRegistry) {
+  constructor(
+    log: Logger,
+    private readonly registry: SessionRegistry,
+    private readonly attachments: AttachmentManager,
+    context: vscode.ExtensionContext,
+  ) {
+    // The id is new after every load of the window, and stays when only the extension host restarts.
+    const newWindow = context.workspaceState.get(WINDOW_KEY) !== vscode.env.sessionId;
+    void context.workspaceState.update(WINDOW_KEY, vscode.env.sessionId);
+    this.tabs = new TerminalTabs(log, newWindow, () => this.register());
     this.disposables.push(
-      vscode.window.registerFileDecorationProvider(this),
+      this.tabs,
       registry.onDidChange((uris) => this.refresh(uris)),
+      attachments.onDidChange(() => this.emitter.fire(this.tabs.uris)),
+      this.tabs.onDidMatch((uris) => this.emitter.fire(uris)),
+      onGitDecorations(log, () => this.register()),
     );
+    this.register();
+  }
+
+  /** Registers, or registers again. The new one comes first, so that no badge goes away in between. */
+  private register(): void {
+    const previous = this.registration;
+    this.tabs.registering();
+    this.registration = vscode.window.registerFileDecorationProvider(this);
+    previous?.dispose();
   }
 
   provideFileDecoration(uri: vscode.Uri): vscode.FileDecoration | undefined {
+    if (TerminalTabs.owns(uri)) {
+      const terminal = this.tabs.resolve(uri);
+      const attachment = terminal && this.attachments.attachmentForTerminal(terminal);
+      // The tab says what the file says (R-309).
+      return attachment && this.provideFileDecoration(attachment.fileUri);
+    }
     const settings = config.decorations(uri);
     if (!settings.enabled) {
       return undefined;
     }
     if (uri.fsPath.toLowerCase().endsWith('.session')) {
-      return this.decorateFile(uri, settings.level);
+      return this.decorateFile(uri, settings.level, settings.style);
     }
     if (!settings.propagateToFolders) {
       return undefined;
     }
-    return this.decorateFolder(uri, settings.level);
+    return this.decorateFolder(uri, settings.level, settings.style);
   }
 
-  private decorateFile(uri: vscode.Uri, level: DecorationLevel): vscode.FileDecoration | undefined {
+  private decorateFile(
+    uri: vscode.Uri,
+    level: DecorationLevel,
+    style: DecorationStyle,
+  ): vscode.FileDecoration | undefined {
     const entry = this.registry.get(uri);
     if (!entry) {
       return undefined;
@@ -60,12 +97,9 @@ export class SessionDecorationProvider implements vscode.FileDecorationProvider,
       // Either the state is quiet at this level, or it is news the user has already read (R-307).
       return undefined;
     }
-    const presentation = presentDerived(entry.derived);
-    if (!presentation.badge) {
-      return undefined;
-    }
+    const presentation = present(entry.derived.state);
     return {
-      badge: presentation.badge,
+      badge: presentation.badge?.[style],
       color: presentation.color ? new vscode.ThemeColor(presentation.color) : undefined,
       tooltip: this.tooltip(entry),
       // Aggregation is explicit (see decorateFolder), so VS Code must not bubble this itself.
@@ -73,7 +107,11 @@ export class SessionDecorationProvider implements vscode.FileDecorationProvider,
     };
   }
 
-  private decorateFolder(uri: vscode.Uri, level: DecorationLevel): vscode.FileDecoration | undefined {
+  private decorateFolder(
+    uri: vscode.Uri,
+    level: DecorationLevel,
+    style: DecorationStyle,
+  ): vscode.FileDecoration | undefined {
     const rolled = rollup(
       this.registry.inFolder(uri),
       (entry) => ({ state: entry.derived.state, seen: entry.seen }),
@@ -83,12 +121,11 @@ export class SessionDecorationProvider implements vscode.FileDecorationProvider,
       return undefined;
     }
     const visible = rolled.visible;
-    const presentation = presentDerived(rolled.winner.derived);
-    if (!presentation.badge) {
-      return undefined;
-    }
+    const presentation = present(rolled.winner.derived.state);
     return {
-      badge: presentation.badge,
+      badge: presentation.badge?.[style],
+      // On a folder with changed files VS Code shows git's dot in place of the badge, and the colour is
+      // all that is left of a question inside (S-16).
       color: presentation.color ? new vscode.ThemeColor(presentation.color) : undefined,
       // `visible` is what the badge is about at this level — at `attention` the questions only, so
       // counting everything inside would overstate it.
@@ -137,7 +174,7 @@ export class SessionDecorationProvider implements vscode.FileDecorationProvider,
     return parts.join(' · ');
   }
 
-  /** Fire for the files *and* their ancestor folders, since folder badges are computed, not derived. */
+  /** Fire for the files, their folders, since folder badges are computed, and the tabs. */
   refresh(uris: readonly vscode.Uri[]): void {
     const affected = new Map<string, vscode.Uri>();
     for (const uri of uris) {
@@ -146,10 +183,11 @@ export class SessionDecorationProvider implements vscode.FileDecorationProvider,
         affected.set(ancestor.toString(), ancestor);
       }
     }
-    this.emitter.fire([...affected.values()]);
+    this.emitter.fire([...affected.values(), ...this.tabs.uris]);
   }
 
   dispose(): void {
+    this.registration?.dispose();
     this.emitter.dispose();
     for (const disposable of this.disposables) {
       disposable.dispose();

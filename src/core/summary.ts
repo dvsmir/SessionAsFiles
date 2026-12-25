@@ -2,8 +2,7 @@
  * The one-line summary of every tracked session — the status bar's text (R-320, R-321). Pure, so the
  * "hidden at zero" and "weak unless something wants you" rules are tested rather than eyeballed.
  *
- * The status bar is the always-visible substitute for a live tab indicator, which VS Code's API does
- * not allow (R-122): it says how many sessions are running with a spinning icon, and switches to the
+ * The status bar is visible whatever the Explorer and the tabs show: it says how many sessions are running with a spinning icon, and switches to the
  * warning background only while a question the user has not yet looked at is open (R-307).
  */
 

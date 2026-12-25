@@ -1,12 +1,11 @@
 /**
  * Presentation invariants (R-300, R-301, R-303, R-306, R-900, R-905). The accessibility rule is only
- * real if something checks it on every state, including states added later: a glyph *and* words, never
+ * real if something checks it on every state, including states added later: a sign *and* words, never
  * colour alone, and a badge that fits the two-character API limit.
  *
  * The other half is R-306 — *how loudly* the Explorer speaks. Two regressions are silent in the worst
- * way: a working session that gains colour and starts to look like an alert, and a working session
- * that loses its dot and disappears from the tree altogether. Neither is something a screenshot
- * review catches reliably.
+ * way: a second state that colours the name and starts to look like a question or like version control,
+ * and a working session that loses its dot and disappears from the tree altogether.
  *
  * Specs: openspec/specs/explorer-badges, openspec/specs/accessibility
  */
@@ -14,18 +13,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Derived, DerivedState } from '../../core/derive';
+import type { DerivedState } from '../../core/derive';
 import {
   attentionOf,
   badgesFile,
   badgesFolder,
   comparePriority,
   DECORATION_LEVELS,
+  DECORATION_STYLES,
   effectiveAttention,
   PARKED_TOOLTIP,
   present,
-  presentDerived,
   rollup,
+  type DecorationStyle,
   type Signal,
   wantsUser,
 } from '../../core/presentation';
@@ -43,8 +43,6 @@ const ALL_STATES: DerivedState[] = [
   'unbound',
 ];
 
-const derived = (state: DerivedState, parked = false): Derived => ({ state, parked, tier1Evidence: false });
-
 test('every state has an icon and words, so nothing depends on colour (R-900)', () => {
   for (const state of ALL_STATES) {
     const p = present(state);
@@ -56,9 +54,11 @@ test('every state has an icon and words, so nothing depends on colour (R-900)', 
 
 test('a badge is at most two characters — a hard API limit', () => {
   for (const state of ALL_STATES) {
-    const badge = present(state).badge;
-    if (badge !== undefined) {
-      assert.ok(badge.length >= 1 && badge.length <= 2, `${state} badge ${JSON.stringify(badge)}`);
+    for (const style of DECORATION_STYLES) {
+      const badge = present(state).badge?.[style];
+      // Counted like VS Code does: a dot is one character.
+      const length = [...new Intl.Segmenter().segment(badge ?? '')].length;
+      assert.ok(badge === undefined || (length > 0 && length <= 2), `${state}: ${badge}`);
     }
   }
 });
@@ -69,24 +69,20 @@ test('only "not started" is undecorated: an unbound file is not a status', () =>
   assert.equal(present('unbound').color, undefined);
   for (const state of ALL_STATES.filter((s) => s !== 'unbound')) {
     assert.ok(present(state).badge, `${state} needs a badge`);
-    assert.ok(present(state).color, `${state} needs a colour`);
   }
 });
 
-test('the yellow warning belongs to exactly one state (R-305)', () => {
-  const yellow = ALL_STATES.filter((state) => present(state).color === 'charts.yellow');
-  assert.deepEqual(yellow, ['needs-input'], 'nothing else may claim attention');
+test('only a question colours the name, with a colour of our own (R-306, R-905)', () => {
+  const coloured = ALL_STATES.filter((state) => present(state).color !== undefined);
+  assert.deepEqual(coloured, ['needs-input'], 'coloured names otherwise belong to version control');
+  assert.equal(present('needs-input').color, 'sessionFiles.needsInputForeground');
 });
 
-test('working is weak by construction: a dot, and no colour change (R-306)', () => {
-  const working = present('working');
-  assert.equal(working.badge, '●', 'the origin idea: a dot in the tree');
-  assert.equal(working.color, 'foreground', 'the file name must not change colour while an agent works');
-  // The prominent tier is prominent *because* it is coloured; nothing else may borrow those colours.
-  const loud = new Set([present('needs-input').color, present('done').color, present('failed').color]);
-  for (const state of ALL_STATES.filter((s) => !wantsUser(s))) {
-    assert.ok(!loud.has(present(state).color), `${state} must not look like a question or an ending`);
-  }
+test('the signs are the specified ones (R-300)', () => {
+  const signs = (style: DecorationStyle): (string | undefined)[] =>
+    ALL_STATES.map((state) => present(state).badge?.[style]);
+  assert.deepEqual(signs('dots'), ['🟡', '🔴', '🟢', '🔵', '⚪', '⚪', '⚫', '?', '?', undefined]);
+  assert.deepEqual(signs('symbols'), ['!', '✕', '✓', '●', '○', '○', '–', '?', '?', undefined]);
 });
 
 test('priorities are a strict total order, most urgent first (R-301)', () => {
@@ -107,7 +103,7 @@ test('priorities are a strict total order, most urgent first (R-301)', () => {
 test('an unrecognised state falls back to neutral rather than throwing (R-713)', () => {
   const fallback = present('surprise' as DerivedState);
   assert.equal(fallback.label, present('unknown').label);
-  assert.equal(fallback.badge, '?');
+  assert.equal(fallback.badge?.dots, '?');
   // A state nobody has classified must not invent a reason to interrupt.
   assert.equal(attentionOf('surprise' as DerivedState), 'none');
 });
@@ -221,18 +217,27 @@ test('the rollup shows the most urgent thing inside a folder (R-301, R-306)', ()
   // R-307: a finished session the user has looked at no longer lights its folder; a running one does.
   assert.equal(rollup([item('done', true), item('idle')], signalOf, 'progress'), undefined, 'read news is not news');
   assert.equal(rollup([item('done', true), item('working')], signalOf, 'progress')?.winner.state, 'working');
-  assert.equal(rollup([item('needs-input', true)], signalOf, 'attention'), undefined, 'a looked-at question too');
+  assert.equal(
+    rollup([item('needs-input', true)], signalOf, 'attention')?.winner.state,
+    'needs-input',
+    'a question waits for an answer, not for a look',
+  );
   assert.equal(rollup([item('done', true)], signalOf, 'all')?.winner.state, 'done', 'the ambient view shows state, not news');
 });
 
 test('news that has been read stops being badged; a fact does not (R-307)', () => {
-  for (const state of ['needs-input', 'done', 'failed'] as DerivedState[]) {
+  for (const state of ['done', 'failed'] as DerivedState[]) {
     assert.equal(badgesFile(state, 'progress', false), true, `${state} unseen is news`);
     assert.equal(badgesFile(state, 'progress', true), false, `${state} seen is read`);
     assert.equal(badgesFile(state, 'attention', true), false, `${state} seen at attention`);
     assert.equal(badgesFile(state, 'all', true), true, `${state} still shows at all`);
     assert.equal(effectiveAttention(state, true), 'none');
     assert.equal(effectiveAttention(state, false), attentionOf(state));
+  }
+  // Looking at a question does not answer it.
+  for (const level of DECORATION_LEVELS) {
+    assert.equal(badgesFile('needs-input', level, true), true, level);
+    assert.equal(badgesFolder('needs-input', level, true), true, level);
   }
   // Looking at a running session changes nothing: the dot reports a fact.
   assert.equal(badgesFile('working', 'progress', true), true);
@@ -242,30 +247,6 @@ test('news that has been read stops being badged; a fact does not (R-307)', () =
     assert.equal(badgesFile(quiet, 'progress', true), false);
     assert.equal(badgesFolder(quiet, 'progress', true), false);
   }
-});
-
-test('parked keeps the badge and drops the emphasis (R-303, R-136)', () => {
-  const working = presentDerived(derived('working', true));
-  assert.equal(working.badge, present('working').badge, 'the state is still what it is');
-  assert.equal(working.color, 'descriptionForeground', 'but it must not read as an alert');
-
-  // A failure is still a failure whether or not a process is parked… but it is de-emphasised too,
-  // because "parked" is the reason there is no process, not a second problem.
-  assert.equal(presentDerived(derived('failed', true)).color, 'descriptionForeground');
-  assert.equal(presentDerived(derived('failed', false)).color, 'errorForeground');
-
-  // Unbound has no emphasis to lose, and must not gain one.
-  assert.equal(presentDerived(derived('unbound', true)).color, undefined);
-
-  // Not parked: untouched.
-  for (const state of ALL_STATES) {
-    assert.deepEqual(presentDerived(derived(state, false)), present(state), state);
-  }
-});
-
-test('presentDerived never mutates the shared table', () => {
-  presentDerived(derived('needs-input', true));
-  assert.equal(present('needs-input').color, 'charts.yellow');
 });
 
 test('the parked tooltip explains rather than alarms (R-136)', () => {

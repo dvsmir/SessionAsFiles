@@ -51,11 +51,15 @@ Only a session that needs input SHALL colour the name of its file. The colour is
 - **THEN** its file has no badge
 
 ### Requirement: R-301 Folders show the most urgent session inside
-A folder SHALL show one badge for the session files in it, chosen in the order needs input, failed, done, working, then the quiet states. The name of the folder is not coloured. At the level `attention` only a question reaches the folder. `sessionFiles.decorations.propagateToFolders` turns this off.
+A folder SHALL show one badge for the session files in it, chosen in the order needs input, failed, done, working, then the quiet states. A question also colours the name of the folder, like that of the file. At the level `attention` only a question reaches the folder. `sessionFiles.decorations.propagateToFolders` turns this off.
 
 #### Scenario: Finished and working
 - **WHEN** a folder has a finished and a working session
 - **THEN** the folder has a green dot
+
+#### Scenario: Question among changed files
+- **WHEN** a folder has files that git shows as changed, and a session in it needs input
+- **THEN** the name of the folder is pink, also when VS Code shows git's dot in place of the badge
 
 #### Scenario: Attention level
 - **WHEN** the level is `attention` and a session in a folder finishes
@@ -105,7 +109,7 @@ When git also marks a session file, its name SHALL still have the colour of a qu
 - **THEN** its name is pink and not grey
 
 ### Requirement: R-308 Session files have an icon
-Session files SHALL have a chat icon, whatever their state. An icon theme with an icon of its own for them takes precedence.
+Session files SHALL have a chat icon, whatever their state. An icon theme that has an icon of its own for them, or that has one icon for all files, takes precedence.
 
 #### Scenario: Default icon theme
 - **WHEN** a user looks at a session file that never started

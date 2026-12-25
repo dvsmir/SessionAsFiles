@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Shows in the Explorer how sessions are doing, at two volumes: a weak dot while one works, and a coloured badge when one wants the user. Progress is information. It must not compete with the things that need a hand.
+Shows in the Explorer how sessions are doing, with a coloured dot per state. Only a session that waits for an answer also colours the name of its file, because that is the one state in which nothing goes on without the user. The signs must not be mistaken for those of version control.
 
 ## Requirements
 

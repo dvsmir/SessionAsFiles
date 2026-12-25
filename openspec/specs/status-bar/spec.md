@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Shows the state of all sessions in one place that is always visible. It stands in for a live tab icon, which VS Code does not allow.
+Shows the state of all sessions in one place that is always visible. Unlike the signs in the Explorer and on the tabs, it does not depend on what is open.
 
 ## Requirements
 

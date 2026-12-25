@@ -62,10 +62,10 @@ none. The *binding* is the id on the first line of the file, and nothing else.
 - **The id is written after the session starts.** `--bg` ignores `--session-id`, so a file cannot choose its id.
 - **The session runs in the folder of its file.** The tree then shows who works on what.
 - **Opening sends no prompt.** A file from a repository can never make an agent do something.
-- **Two volumes in the Explorer.** A dot for work and a coloured badge for a request. An earlier draft had no dot.
-  It came back because it is useful to know that work goes on, as long as it does not call for attention.
-- **No state on the terminal tab.** VS Code cannot change a tab's icon, colour or name after creation. The status
-  bar item stands in for it.
+- **Coloured dots, and a coloured name only for a question.** The first signs (`●`, yellow, green and red names)
+  were easy to take for git's. Pink is not used by git or by warnings.
+- **State on the terminal tab, by an undocumented way.** VS Code asks extensions for decorations of terminal tabs.
+  If that stops, tabs look as before. A tab that cannot be matched with certainty shows nothing.
 - **Docker sandboxes end with VS Code.** `sbx` stops a sandbox 30 seconds after its last client. This was accepted
   in [#5](https://github.com/dvsmir/SessionAsFiles/issues/5), so there are two commands to start a session.
 - **No archive for old session files.** Deleting the file is enough. A file has one session and no history of
@@ -92,7 +92,6 @@ that has background sessions. Only Windows 11 is tested. Remote development is n
 
 Specified and not built, in [openspec/changes](../openspec/changes/):
 
-- `clearer-session-signs`: chat icon, coloured dots, and the state in the tab
 - `add-sessions-view`: all sessions in one list, also those without a file
 - `complete-recovery`: recovery on opening, resuming a conversation, removing a session
 - `coordinate-windows`: several windows with the same workspace

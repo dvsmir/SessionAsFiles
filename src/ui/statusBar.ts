@@ -2,9 +2,9 @@
  * The status bar item (R-320, R-321): `$(sparkle) 3 · $(sync~spin) 2 · 1!` — tracked, running,
  * asking. Hidden when nothing is bound.
  *
- * It exists because a terminal tab cannot change its icon after creation (R-122), so "is anything
- * still running?" needs a place that is always on screen whichever tab is. The spinner is the weak
- * cue; the warning background, only when a session is asking, is the prominent one.
+ * It is always on screen, also when the Explorer is hidden and the tabs are scrolled away, and it
+ * speaks for all sessions at once. The spinner is the weak cue; the warning background, only when a
+ * session is asking, is the prominent one.
  */
 
 import * as vscode from 'vscode';

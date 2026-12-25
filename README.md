@@ -4,7 +4,7 @@ A `.session` file is a durable handle to a Claude Code background job.
 
 Open the file → an editor-area terminal running `claude attach <id>`.
 Close the tab → **the job keeps working**.
-Look at the Explorer → a small dot while it works; a coloured badge, and a notification, when it wants
+Look at the Explorer → 🔵 while it works; 🟡, a pink name and a notification, when it wants
 you.
 
 The file itself holds one thing: the job id on line 1. The name comes from the file name, the state
@@ -40,13 +40,13 @@ In the development host:
    `claude agents --json`, writes the id into line 1, and attaches. First dispatch takes a couple of
    seconds — the id does not exist until the job does.
 4. Type into the terminal as you would in any Claude session.
-5. **Close the tab.** The file keeps a small `●` beside its name while the job works — the file name
-   itself does not change colour, so it reads as "still going" rather than as an alert. When the
-   session wants you the badge turns loud: `!` in yellow if it asked something (and a notification
-   appears), `✓` in green when it finished, `✕` in red if it failed. Open the session and the loud
-   badge is read: it goes away, and comes back only if the state changes again. The status bar shows
-   the same at a glance for whichever tab you are on: `$(sparkle) 3 · $(sync~spin) 2 · 1!`. Set
-   `sessionFiles.decorations.level` to `attention` to drop the progress dot, or `all` to badge every state.
+5. **Close the tab.** The file keeps a 🔵 beside its name while the job works. When the session asks
+   something, it gets a 🟡, its name turns pink, and a notification appears. Both stay until you have
+   answered. 🟢 means finished and 🔴 failed; these go away once you have looked at the session. The tab
+   of an open session shows the same as its file. The status bar counts all sessions:
+   `$(sparkle) 3 · $(sync~spin) 2 · 1!`.
+
+   ![Three sessions: one asks, one works, one has finished](docs/images/session-signs.png)
 6. Click the file again to re-attach.
 
 `npm run watch` rebuilds the bundle on change; use **Developer: Reload Window** in the development
@@ -99,9 +99,10 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Detach explicitly (graceful, `^Z`) | `Session: Detach` from the terminal tab's context menu |
 | Get your session tabs back after a reload, a restart or a crash | automatic. Terminals VS Code kept are adopted; the others are attached again in their old editor group |
 | A renderer suited to an editor tab | `sessionFiles.terminal.tui` defaults to `fullscreen`, per session — your own settings file is untouched |
-| Explorer badges at two volumes | a weak `●` while a session works · `!` it asked something · `✓` it finished · `✕` it failed |
-| Folder rollup | a collapsed folder shows the most urgent thing inside it: a question beats an ending beats work in progress |
-| Read on view | look at a session — open its terminal, switch to its tab, peek its logs — and its `!`/`✓`/`✕` badge clears until the state changes again. The `●` for running work stays; it is a fact, not news |
+| Signs in the Explorer | session files have a chat icon · 🟡 and a pink name: it asked something · 🔵 works · 🟢 finished · 🔴 failed. Point at a sign to read it in words |
+| The same signs on the tabs | the tab of an open session shows what its file shows. VS Code has no official way to do this; when the extension cannot tell which tab is which, the tab has no sign |
+| Folder rollup | a collapsed folder shows the most urgent thing inside it: a question beats an ending beats work in progress. A question also turns the folder's name pink |
+| Read on view | look at a session — open its terminal, switch to its tab, peek its logs — and its 🟢 or 🔴 clears until the state changes again. 🟡 stays until the question is answered, and 🔵 while the session works |
 | Notification when a session asks | a toast that names the session and quotes its question, with Answer · Don't notify for this session; never on a reload, never while you are looking at that terminal; bursts collapse into one summary |
 | Status bar | `$(sparkle) 3 · $(sync~spin) 2 · 1!` — tracked, working, waiting for you. Click for a pick, most urgent first |
 | Stop / restart / delete | `Session: Stop`, `Session: Restart`, `Session: Delete Session` |
@@ -113,9 +114,7 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Keep session files out of git | offered once per workspace; writes `*.session` to `.git/info/exclude` |
 
 Not in M1 (M2 and later): the sessions tree view, sending a first prompt from the file, worktrees,
-`--resume`. One thing that is not coming: a live state indicator on the terminal tab itself. VS Code
-fixes a terminal's icon and colour at creation and offers no way to change them, which is why the
-status bar item exists.
+`--resume`.
 
 ## Sessions in a Docker sandbox
 
@@ -147,7 +146,8 @@ interrupted has to be asked for again.
 | `sessionFiles.defaults` | all null | `model`, `effort`, `permissionMode`, `agent`, `addDirs` for new sessions. |
 | `sessionFiles.terminal.tui` | `fullscreen` | Which renderer a session the extension starts uses. Passed per session, so your own Claude settings file is never modified and `claude` in a plain terminal behaves exactly as before. `default` is the classic renderer, which gives VS Code's own scrollback, find and selection back; `inherit` adds no flag at all. Applies at creation — an existing session picks it up on **Session: Restart**. |
 | `sessionFiles.stopOnDelete` | `ask` | What happens to a running session when its file is deleted. `keep` never asks. |
-| `sessionFiles.decorations.level` | `progress` | `progress` shows a weak dot for work plus loud badges for questions and endings; `attention` drops the dot; `all` badges every state. |
+| `sessionFiles.decorations.level` | `progress` | `progress` shows questions, endings and work; `attention` leaves out work; `all` shows every state, also ⚪ idle and ⚫ stopped. |
+| `sessionFiles.decorations.style` | `dots` | `symbols` shows `!`, `✕`, `✓` and `●` instead of coloured dots, for people who cannot tell the dots apart. The pink is the theme colour `sessionFiles.needsInputForeground`, which `workbench.colorCustomizations` can change. |
 | `sessionFiles.notifications` | `needsInput` | Toast when a session asks something. `all` adds finished and failed; `none` leaves it to the badges. |
 | `sessionFiles.statusBar.enabled` | `true` | The `$(sparkle) 3 · $(sync~spin) 2 · 1!` item. Hidden when no session file is bound. |
 | `sessionFiles.poll.activeIntervalMs` | `4000` | One `claude agents --json --all` per tick, never one per session. Clamped to ≥ 2000 ms. |
@@ -166,8 +166,8 @@ npm run lint
 
 The unit tests cover the parts where a mistake is silent: the file format's byte preservation, the
 `agents --json` parser (three hazards, each of which alone stops every dispatch from ever binding),
-the state derivation cross-product, how loudly a badge may speak (a working session must neither gain
-an alert colour nor lose its dot — neither is something a screenshot review catches), when a state
+the state derivation cross-product, how loudly a badge may speak (only a question may colour a name, and a working
+session must not lose its dot), which terminal tab belongs to which session, when a state
 change earns a notification (never on a reload, never on the first poll, bursts collapse), the status
 bar text, and every argv construction site.
 
