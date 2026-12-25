@@ -152,7 +152,7 @@ export const config = {
   },
 
   gitExclude(resource?: vscode.Uri): AskAlwaysNever {
-    return str(scoped(resource), 'gitExclude', ['ask', 'always', 'never'], 'ask');
+    return str(scoped(resource), 'gitExclude', ['ask', 'always', 'never'], 'always');
   },
 
   logLevel(): LogLevel {

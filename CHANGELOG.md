@@ -6,6 +6,18 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-25
+
+### Changed
+
+- Creating a session file keeps it out of git without a question: `*.session` is added to `.git/info/exclude`, which is
+  local to the clone. `sessionFiles.gitExclude` can be set to `ask` or `never`.
+
+### Fixed
+
+- The extension offered to exclude session files that git already ignored, and in a git worktree accepting had no
+  effect.
+
 ## [0.5.0] — 2026-12-25
 
 ### Added

@@ -2,7 +2,7 @@
   "name": "session-files",
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "license": "MIT",
   "publisher": "session-files",
   "private": true,
@@ -636,13 +636,18 @@
         "sessionFiles.gitExclude": {
           "type": "string",
           "enum": [
-            "ask",
             "always",
+            "ask",
             "never"
           ],
-          "default": "ask",
+          "default": "always",
           "scope": "resource",
-          "markdownDescription": "%config.gitExclude%"
+          "markdownDescription": "%config.gitExclude%",
+          "enumDescriptions": [
+            "%config.gitExclude.always%",
+            "%config.gitExclude.ask%",
+            "%config.gitExclude.never%"
+          ]
         },
         "sessionFiles.logLevel": {
           "type": "string",

@@ -158,6 +158,11 @@ function wellKnownPaths(env: NodeJS.ProcessEnv): { path: string; source: string 
   return out;
 }
 
+/** The full path of a program, so that the operating system does not search for it (R-611). */
+export function findOnPath(names: readonly string[]): Promise<string | undefined> {
+  return searchPath(process.env, names);
+}
+
 async function searchPath(env: NodeJS.ProcessEnv, names: readonly string[]): Promise<string | undefined> {
   const raw = env.PATH ?? env.Path ?? '';
   const dirs = raw.split(path.delimiter).filter((d) => d.trim() !== '');

@@ -29,7 +29,7 @@ import type { AttachmentManager } from '../attach/attachmentManager';
 import { SessionEditorProvider } from '../editor/sessionEditorProvider';
 import { confirmDestructive, withProgress } from '../ui/notify';
 import { stateLabel } from '../ui/decorations';
-import { offerGitExclude } from './gitExclude';
+import { keepOutOfGit } from './gitExclude';
 import { expectDelete } from './fileOps';
 import type { Dispatcher } from './dispatch';
 import { chooseSandbox, ensureSandbox, type SandboxChoice } from './sandboxChoice';
@@ -157,9 +157,9 @@ export class Lifecycle {
   /** What follows every new file. */
   private async created(uri: vscode.Uri): Promise<void> {
     await this.registry.refresh(uri);
-    // Not awaited: it is a question in a notification, and the session must not wait for the answer.
-    offerGitExclude(this.log, this.context, uri).catch((error: unknown) => {
-      this.log.warn(`could not offer to exclude session files from git: ${describe(error)}`);
+    // Not awaited: it can be a question in a notification, and the session must not wait for the answer.
+    keepOutOfGit(this.log, this.context, uri).catch((error: unknown) => {
+      this.log.warn(`could not exclude session files from git: ${describe(error)}`);
     });
   }
 

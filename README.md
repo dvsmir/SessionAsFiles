@@ -112,7 +112,7 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Delete the file from the Explorer | asks what to do with the job — `sessionFiles.stopOnDelete` decides |
 | Peek at the raw job log | `Session: Peek Logs` (one CLI call per use — it is not cheap) |
 | Recover a file whose job is gone | `Session: Recover Session` — rebind to a live job, or re-create |
-| Keep session files out of git | offered once per workspace; writes `*.session` to `.git/info/exclude` |
+| Keep session files out of git | automatic: creating one adds `*.session` to `.git/info/exclude`, which is never committed, unless git ignores it already. `sessionFiles.gitExclude` can be `ask` or `never` |
 
 Not in M1 (M2 and later): sending a first prompt from the file, worktrees, `--resume`.
 

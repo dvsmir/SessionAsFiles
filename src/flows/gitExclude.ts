@@ -1,23 +1,25 @@
 /**
  * R-230. A `.session` file is a local handle to a local process; committing it hands a teammate an id
- * that means nothing on their machine. So the first time one is created inside a git repository, offer
- * to add `*.session` to `.git/info/exclude` — the repo-local ignore list, which is itself not
- * committed, so the choice never lands in someone else's diff.
+ * that means nothing on their machine. So creating one inside a git repository adds `*.session` to the
+ * repository's local exclude file, which is itself not committed: the choice never lands in someone
+ * else's diff.
  *
- * Offered, not imposed: the answer is remembered per workspace, and "never" is honoured forever.
+ * `sessionFiles.gitExclude` can make it a question, asked once per workspace, or turn it off.
  */
 
-import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
+import { findOnPath } from '../claude/resolve';
+import { runProcess } from '../claude/spawn';
 import { config } from '../config';
 import type { Logger } from '../log';
+import { appendPattern, findExcludeFile, isIgnored, PATTERN, type RunGit } from './gitRepo';
 
-const PATTERN = '*.session';
 const ASKED_KEY = 'sessionFiles.gitExcludeAsked';
+const GIT_TIMEOUT_MS = 10_000;
 
-export async function offerGitExclude(
+export async function keepOutOfGit(
   log: Logger,
   context: vscode.ExtensionContext,
   fileUri: vscode.Uri,
@@ -26,93 +28,49 @@ export async function offerGitExclude(
   if (mode === 'never') {
     return;
   }
-
-  const gitDir = await findGitDir(path.dirname(fileUri.fsPath));
-  if (!gitDir) {
+  const excludeFile = await findExcludeFile(path.dirname(fileUri.fsPath));
+  if (!excludeFile || (await isIgnored(gitRunner(log), fileUri.fsPath, excludeFile))) {
     return;
   }
-  const excludeFile = path.join(gitDir, 'info', 'exclude');
-  if (await alreadyExcluded(excludeFile)) {
+  if (mode === 'ask' && !(await agreed(context))) {
     return;
   }
-
-  if (mode === 'ask') {
-    if (context.workspaceState.get<boolean>(ASKED_KEY)) {
-      return;
-    }
-    const yes = vscode.l10n.t('Add to .git/info/exclude');
-    const never = vscode.l10n.t('Never ask again');
-    const choice = await vscode.window.showInformationMessage(
-      vscode.l10n.t(
-        'Session files hold ids that only mean something on this machine. Keep {0} out of git?',
-        PATTERN,
-      ),
-      yes,
-      never,
-    );
-    await context.workspaceState.update(ASKED_KEY, true);
-    if (choice === never) {
-      await vscode.workspace
-        .getConfiguration('sessionFiles')
-        .update('gitExclude', 'never', vscode.ConfigurationTarget.Workspace);
-      return;
-    }
-    if (choice !== yes) {
-      return;
-    }
+  if (await appendPattern(excludeFile)) {
+    log.info(`added ${PATTERN} to ${excludeFile}`);
   }
-
-  await appendExclude(log, excludeFile);
 }
 
-async function findGitDir(start: string): Promise<string | undefined> {
-  let dir = start;
-  for (let depth = 0; depth < 64; depth++) {
-    const candidate = path.join(dir, '.git');
+function gitRunner(log: Logger): RunGit {
+  return async (args) => {
+    const git = await findOnPath(process.platform === 'win32' ? ['git.exe'] : ['git']);
     try {
-      const stat = await fs.stat(candidate);
-      if (stat.isDirectory()) {
-        return candidate;
-      }
-      // A `.git` file points elsewhere (worktree/submodule). `gitdir: <path>` is the only line needed.
-      const text = await fs.readFile(candidate, 'utf8');
-      const match = /^gitdir:\s*(.+)$/m.exec(text);
-      const target = match?.[1]?.trim();
-      return target ? path.resolve(dir, target) : undefined;
+      return git === undefined ? undefined : await runProcess(log, git, args, { timeoutMs: GIT_TIMEOUT_MS });
     } catch {
-      const parent = path.dirname(dir);
-      if (parent === dir) {
-        return undefined;
-      }
-      dir = parent;
+      // Logged where it is started.
+      return undefined;
     }
-  }
-  return undefined;
+  };
 }
 
-async function alreadyExcluded(excludeFile: string): Promise<boolean> {
-  try {
-    const text = await fs.readFile(excludeFile, 'utf8');
-    return text.split(/\r?\n/).some((line) => line.trim() === PATTERN);
-  } catch {
+async function agreed(context: vscode.ExtensionContext): Promise<boolean> {
+  if (context.workspaceState.get<boolean>(ASKED_KEY)) {
     return false;
   }
-}
-
-async function appendExclude(log: Logger, excludeFile: string): Promise<void> {
-  try {
-    await fs.mkdir(path.dirname(excludeFile), { recursive: true });
-    let existing = '';
-    try {
-      existing = await fs.readFile(excludeFile, 'utf8');
-    } catch {
-      // No exclude file yet: git creates one on demand, and so may we.
-    }
-    const needsNewline = existing.length > 0 && !existing.endsWith('\n');
-    await fs.writeFile(excludeFile, `${existing}${needsNewline ? '\n' : ''}${PATTERN}\n`, 'utf8');
-    log.info(`added ${PATTERN} to ${excludeFile}`);
-  } catch (error) {
-    // Never block file creation on this: it is a courtesy, not a requirement.
-    log.warn(`could not update ${excludeFile}: ${String(error)}`);
+  const yes = vscode.l10n.t('Add to .git/info/exclude');
+  const never = vscode.l10n.t('Never ask again');
+  const choice = await vscode.window.showInformationMessage(
+    vscode.l10n.t(
+      'Session files hold ids that only mean something on this machine. Keep {0} out of git?',
+      PATTERN,
+    ),
+    yes,
+    never,
+  );
+  await context.workspaceState.update(ASKED_KEY, true);
+  if (choice === never) {
+    await vscode.workspace
+      .getConfiguration('sessionFiles')
+      .update('gitExclude', 'never', vscode.ConfigurationTarget.Workspace);
   }
+  return choice === yes;
 }

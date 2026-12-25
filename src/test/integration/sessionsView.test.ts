@@ -8,6 +8,7 @@
  */
 
 import * as assert from 'assert';
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -210,6 +211,32 @@ process.stdout.write(args[0] === 'agents' ? fs.readFileSync(path.join(__dirname,
     assert.deepEqual(names, [...names].sort());
     await vscode.commands.executeCommand('sessionFiles.toggleSessionOrder');
     await waitFor('the latest change first', () => tree.view.description === undefined && drawn(tree)[0] === 'finished');
+  });
+
+  test('importing into a git repository keeps the file out of git, without a question (R-230)', async function () {
+    const repo = path.join(root, `repo-${Date.now().toString(36)}`);
+    fs.mkdirSync(repo);
+    const git = (...args: string[]) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true });
+    const { showInputBox, showInformationMessage } = vscode.window;
+    let asked = 0;
+    try {
+      if (git('init', '-q').status !== 0) {
+        this.skip();
+      }
+      const window = vscode.window as unknown as Record<string, unknown>;
+      window.showInputBox = () => Promise.resolve('imported');
+      window.showInformationMessage = () => Promise.resolve(void asked++);
+      list([row('aaaaaaa8', 'in-repo', 'working', { cwd: repo })]);
+      await poll();
+      await vscode.commands.executeCommand('sessionFiles.importSession', await waitFor('the row', () => find(tree, 'in-repo')));
+      assert.ok(fs.existsSync(path.join(repo, 'imported.session')));
+      await waitFor('git to ignore it', () => git('status', '--porcelain').stdout === '');
+      assert.match(fs.readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8'), /^\*\.session$/m);
+      assert.equal(asked, 0);
+    } finally {
+      Object.assign(vscode.window, { showInputBox, showInformationMessage });
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   test('the number of waiting sessions is right while the view is hidden (R-315, R-803)', async () => {
