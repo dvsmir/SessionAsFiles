@@ -104,7 +104,8 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Folder rollup | a collapsed folder shows the most urgent thing inside it: a question beats an ending beats work in progress. A question also turns the folder's name pink |
 | Read on view | look at a session — open its terminal, switch to its tab, peek its logs — and its 🟢 or 🔴 clears until the state changes again. 🟡 stays until the question is answered, and 🔵 while the session works |
 | Notification when a session asks | a toast that names the session and quotes its question, with Answer · Don't notify for this session; never on a reload, never while you are looking at that terminal; bursts collapse into one summary |
-| Status bar | `$(sparkle) 3 · $(sync~spin) 2 · 1!` — tracked, working, waiting for you. Click for a pick, most urgent first |
+| A list of all sessions | the **Sessions** view in the Explorer, see below |
+| Status bar | `$(sparkle) 3 · $(sync~spin) 2 · 1!` — tracked, working, waiting for you. Click to go to the Sessions view |
 | Stop / restart / delete | `Session: Stop`, `Session: Restart`, `Session: Delete Session` |
 | Restart from the tree or the tab | right-click a `.session` file, or the attached terminal's tab. The process respawns with the same id and conversation and re-reads your Claude settings files. It does **not** get new environment variables — those come from the supervisor, fixed when it started — and the dialog says so. An open viewer is detached and re-attached around it |
 | Rename or move the file | the id goes with it; the job stays where it started, and the tooltip says where |
@@ -113,8 +114,22 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Recover a file whose job is gone | `Session: Recover Session` — rebind to a live job, or re-create |
 | Keep session files out of git | offered once per workspace; writes `*.session` to `.git/info/exclude` |
 
-Not in M1 (M2 and later): the sessions tree view, sending a first prompt from the file, worktrees,
-`--resume`.
+Not in M1 (M2 and later): sending a first prompt from the file, worktrees, `--resume`.
+
+## The Sessions view
+
+The Explorer has a **Sessions** view with all sessions of the workspace, grouped by state, the ones that need
+you first. The chat icon has the colour of the state, and keeps it after you have looked. Beside the name are
+the age, the folder and what Claude Code says about the work.
+
+![The Sessions view: one session asks, two work, one is done, one failed](docs/images/sessions-view.png)
+
+- Select a session to open it. Its context menu has the other actions.
+- **no file** marks a session that was started elsewhere, for example with `claude --bg` in a terminal. **Import
+  Session to File…** creates a `.session` file for it in the folder where it works.
+- The view appears once the extension has started: at once in a workspace with a `.session` file, otherwise after
+  the first command, such as **Session: New Session in Folder…**.
+- A session in a Docker sandbox is listed only when a session file uses that sandbox.
 
 ## Sessions in a Docker sandbox
 
@@ -149,12 +164,14 @@ interrupted has to be asked for again.
 | `sessionFiles.decorations.level` | `progress` | `progress` shows questions, endings and work; `attention` leaves out work; `all` shows every state, also ⚪ idle and ⚫ stopped. |
 | `sessionFiles.decorations.style` | `dots` | `symbols` shows `!`, `✕`, `✓` and `●` instead of coloured dots, for people who cannot tell the dots apart. The pink is the theme colour `sessionFiles.needsInputForeground`, which `workbench.colorCustomizations` can change. |
 | `sessionFiles.notifications` | `needsInput` | Toast when a session asks something. `all` adds finished and failed; `none` leaves it to the badges. |
+| `sessionFiles.tree.enabled` | `true` | The Sessions view. Without it, a click on the status bar item opens a list to pick from. |
+| `sessionFiles.tree.showOtherProjects` | `false` | Also list the background sessions of other projects, read-only. |
 | `sessionFiles.statusBar.enabled` | `true` | The `$(sparkle) 3 · $(sync~spin) 2 · 1!` item. Hidden when no session file is bound. |
 | `sessionFiles.poll.activeIntervalMs` | `4000` | One `claude agents --json --all` per tick, never one per session. Clamped to ≥ 2000 ms. |
 | `sessionFiles.logLevel` | `info` | `debug` adds captured stdout/stderr for every invocation. |
 
 Polling stops entirely when the window loses focus (except while it keeps a Docker sandbox running), and never starts if no `.session` file in the
-workspace is bound to a job.
+workspace is bound to a job and the Sessions view is closed.
 
 ## Tests
 

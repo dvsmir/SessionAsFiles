@@ -155,6 +155,29 @@ export function findDispatchedRow(
   return candidates[0];
 }
 
+/**
+ * Sessions that no file names (R-312), in the workspace and outside it (R-314). `real` gives the real
+ * path of a folder, so that a link or a short Windows path is not taken for another project.
+ */
+export function rowsWithoutFile(
+  rows: readonly AgentRow[],
+  named: readonly string[],
+  roots: readonly string[],
+  real: (folder: string) => string,
+): { inside: AgentRow[]; outside: AgentRow[] } {
+  const taken = new Set(named.flatMap((id) => findRowById(rows, id)?.id ?? []));
+  const inside: AgentRow[] = [];
+  const outside: AgentRow[] = [];
+  for (const row of rows) {
+    if (taken.has(row.id)) {
+      continue;
+    }
+    const folder = row.cwd === undefined ? undefined : real(row.cwd);
+    (folder !== undefined && roots.some((root) => isPathInside(real(root), folder)) ? inside : outside).push(row);
+  }
+  return { inside, outside };
+}
+
 /** Look a binding up by exact id, else by the ≥6-char prefix form `attach` accepts (I-3). */
 export function findRowById(rows: readonly AgentRow[], id: string): AgentRow | undefined {
   const exact = rows.find((row) => row.id === id);

@@ -16,16 +16,18 @@ import { SessionError } from './errors';
 import type { Logger } from './log';
 import type { ClaudeCli } from './claude/cli';
 import type { Sandboxes } from './claude/sandboxes';
-import type { SessionEntry, SessionRegistry } from './model/registry';
+import type { SessionEntry, SessionRegistry, SessionTarget } from './model/registry';
 import type { AttachmentManager } from './attach/attachmentManager';
 import type { Dispatcher } from './flows/dispatch';
 import { openRemedyTerminal, RUN_REMEDY_COMMAND } from './flows/remedy';
 import { parseRemedy } from './core/remedy';
+import { isCanonicalRef } from './core/sandbox';
 import { assertCwdAllowed } from './model/cwd';
 import type { Lifecycle } from './flows/lifecycle';
 import type { StatusPoller } from './poll/statusPoller';
 import { reportError, withProgress } from './ui/notify';
 import { stateLabel } from './ui/decorations';
+import { isSessionNode, SESSIONS_VIEW } from './ui/sessionTree';
 import { present } from './core/presentation';
 import { sortByUrgency } from './core/summary';
 import { SessionEditorProvider } from './editor/sessionEditorProvider';
@@ -125,16 +127,18 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
     }),
 
     register('sessionFiles.peekLogs', async (arg) => {
-      const entry = await resolveTarget(deps, arg);
+      const entry = await resolveSession(deps, arg);
       if (entry) {
         await lifecycle.peekLogs(entry);
         // Reading the log is looking at the session (R-307).
-        deps.registry.markSeen(entry.uri);
+        if (entry.uri) {
+          deps.registry.markSeen(entry.uri);
+        }
       }
     }),
 
     register('sessionFiles.stop', async (arg) => {
-      const entry = await resolveTarget(deps, arg);
+      const entry = await resolveSession(deps, arg, { own: true });
       if (entry) {
         await lifecycle.stop(entry);
         poller.trigger('stop');
@@ -189,7 +193,7 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
     }),
 
     register('sessionFiles.copyJobId', async (arg) => {
-      const entry = await resolveTarget(deps, arg);
+      const entry = await resolveSession(deps, arg);
       if (!entry) {
         return;
       }
@@ -201,7 +205,7 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
     }),
 
     register('sessionFiles.copyConversationId', async (arg) => {
-      const entry = await resolveTarget(deps, arg);
+      const entry = await resolveSession(deps, arg);
       if (!entry) {
         return;
       }
@@ -214,6 +218,18 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
       }
       await vscode.env.clipboard.writeText(uuid);
       void vscode.window.setStatusBarMessage(vscode.l10n.t('Copied {0}', uuid), 3000);
+    }),
+
+    // Only from a row of the sessions view (R-312).
+    register('sessionFiles.importSession', async (arg) => {
+      if (!isSessionNode(arg)) {
+        return;
+      }
+      const target = await resolveSession(deps, arg, { own: true });
+      if (target) {
+        await lifecycle.importSession(target);
+        poller.trigger('import');
+      }
     }),
 
     register('sessionFiles.daemonStatus', async () => {
@@ -242,9 +258,13 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
       log.show();
     }),
 
-    // The status bar's click target and the summary notification's action (R-320, R-332): every
-    // session, most urgent first, and always a pick — even with one session, the user asked to look.
+    // The status bar's click target and the summary notification's action (R-320, R-332): the view, or
+    // without it a pick of every session, most urgent first — even with one, the user asked to look.
     register('sessionFiles.showSessions', async () => {
+      if (config.treeEnabled()) {
+        await vscode.commands.executeCommand(`${SESSIONS_VIEW}.focus`);
+        return;
+      }
       const entry = await pickEntry(deps.registry, { always: true });
       if (entry) {
         await lifecycle.open(entry.uri);
@@ -293,6 +313,47 @@ function asUri(arg: unknown): vscode.Uri | undefined {
   return undefined;
 }
 
+/** The file an argument names: a file, or a row of the sessions view that has one. */
+function asSessionUri(arg: unknown): vscode.Uri | undefined {
+  const uri = asUri(isSessionNode(arg) ? arg.uri : arg);
+  return uri?.fsPath.toLowerCase().endsWith('.session') ? uri : undefined;
+}
+
+/**
+ * {@link resolveTarget} for the actions that work without a file (R-313). The id is checked and looked up
+ * again, because any caller can pass an argument (R-613). `own`: not for a session of another project,
+ * which is read-only (R-314).
+ */
+async function resolveSession(
+  deps: CommandDeps,
+  arg: unknown,
+  options: { own?: boolean } = {},
+): Promise<SessionTarget | undefined> {
+  if (!isSessionNode(arg) || asSessionUri(arg)) {
+    return resolveTarget(deps, arg);
+  }
+  const { registry } = deps;
+  const ref: unknown = arg.session?.ref;
+  if (typeof ref !== 'string' || !isCanonicalRef(ref)) {
+    throw new SessionError('JOB_MISSING', vscode.l10n.t('This is not a session.'), JSON.stringify(ref));
+  }
+  const entry = registry.byJobId(ref);
+  if (entry) {
+    // It got a file since the row was drawn.
+    return entry;
+  }
+  const { inside, outside } = await registry.orphanRows();
+  const row = (options.own ? inside : [...inside, ...outside]).find((candidate) => candidate.id === ref);
+  if (!row) {
+    throw new SessionError(
+      'JOB_MISSING',
+      vscode.l10n.t('Claude Code does not list this session in this workspace.'),
+      ref,
+    );
+  }
+  return registry.describeOrphan(row);
+}
+
 /** A terminal passed as a command argument, by identity: only a live `Terminal` of this window counts. */
 function asTerminal(arg: unknown): vscode.Terminal | undefined {
   return vscode.window.terminals.find((terminal) => terminal === arg);
@@ -301,9 +362,13 @@ function asTerminal(arg: unknown): vscode.Terminal | undefined {
 async function resolveTarget(deps: CommandDeps, arg: unknown): Promise<SessionEntry | undefined> {
   const { registry, attachments } = deps;
 
-  const direct = asUri(arg);
-  if (direct?.fsPath.toLowerCase().endsWith('.session')) {
+  const direct = asSessionUri(arg);
+  if (direct) {
     return (await registry.refresh(direct)) ?? undefined;
+  }
+  if (isSessionNode(arg)) {
+    // Never another session than the one the user chose.
+    throw new SessionError('JOB_MISSING', vscode.l10n.t('This session has no file. Import it first.'));
   }
 
   const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
@@ -361,8 +426,8 @@ async function pickEntry(
 async function resolveAttachment(deps: CommandDeps, arg: unknown, pickPrompt: string) {
   const { attachments } = deps;
 
-  const uri = asUri(arg);
-  if (uri?.fsPath.toLowerCase().endsWith('.session')) {
+  const uri = asSessionUri(arg);
+  if (uri) {
     return attachments.attachmentForFile(uri);
   }
 

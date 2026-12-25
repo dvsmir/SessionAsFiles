@@ -56,15 +56,19 @@ export class SessionFileStore {
 
   /**
    * Create a new file. An unbound file is genuinely empty — no template, no comment (R-201) — unless its
-   * session is to start in a sandbox, which is then all it says (R-651).
+   * session is to start in a sandbox, which is then all it says (R-651), or exists already (R-312).
    */
-  async create(uri: vscode.Uri, options: { sandbox?: string } = {}): Promise<void> {
+  async create(uri: vscode.Uri, options: { sandbox?: string; id?: string } = {}): Promise<void> {
     if (await this.exists(uri)) {
       throw new SessionError('FILE_CONFLICT', `${vscode.workspace.asRelativePath(uri)} already exists.`);
     }
-    const content = newSessionFileContent(options.sandbox && `${options.sandbox}/`);
+    const { sandbox, id } = options;
+    if (id !== undefined && !isCanonicalRef(id)) {
+      throw new SessionError('DISPATCH_FAILED', `Refusing to write a non-canonical job id: ${id}`);
+    }
+    const content = newSessionFileContent(id ?? (sandbox && `${sandbox}/`));
     await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(content));
-    this.log.info(`created ${uri.fsPath}${options.sandbox ? ` for sandbox ${options.sandbox}` : ''} (unbound)`);
+    this.log.info(`created ${uri.fsPath}${sandbox ? ` for sandbox ${sandbox}` : ''} (${id ?? 'unbound'})`);
   }
 
   /**

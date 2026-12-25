@@ -105,6 +105,14 @@ export const config = {
     return str(scoped(resource), 'notifications', NOTIFICATION_LEVELS, 'needsInput');
   },
 
+  treeEnabled(): boolean {
+    return scoped().get<boolean>('tree.enabled') ?? true;
+  },
+
+  treeShowOtherProjects(): boolean {
+    return scoped().get<boolean>('tree.showOtherProjects') ?? false;
+  },
+
   statusBarEnabled(): boolean {
     return scoped().get<boolean>('statusBar.enabled') ?? true;
   },

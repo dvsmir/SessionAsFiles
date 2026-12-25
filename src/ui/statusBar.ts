@@ -73,7 +73,7 @@ export class SessionStatusBar implements vscode.Disposable {
         `$(warning) ${vscode.l10n.t('status stale since {0}', new Date(this.registry.status.staleSince).toLocaleTimeString())}\n\n`,
       );
     }
-    markdown.appendMarkdown(vscode.l10n.t('Click to pick a session'));
+    markdown.appendMarkdown(vscode.l10n.t('Click to show the sessions'));
     return markdown;
   }
 

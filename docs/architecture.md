@@ -195,7 +195,7 @@ Three non-obvious rules, forced by measurement (S-10):
 - `state=blocked ∧ pid` with no positive evidence → **IDLE**, not NEEDS_INPUT (R-305). `blocked`
   alone also stands for finished turns and idle sessions, so it would raise an alarm for each of them.
 - `state=blocked ∧ !pid` → **IDLE**. That is an `--exec` shell job sitting at a prompt, not an agent
-  needing anything. In v1 it only ever appears as an orphan row.
+  needing anything. It has a file only when it was imported or bound by hand.
 
 `status: 'waiting'` with a `waitingFor` means that something has to be submitted: a dialog, a permission or
 a plan (S-17). Older versions of the CLI do not report it for background sessions (S-10); there a `needs`
@@ -220,7 +220,7 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
                                                             │
                        ┌────────────────┬───────────────────┼──────────────┐
                        ▼                ▼                   ▼              ▼
-                  Decorations       Tree rows          Status bar    Notifications
+                  Decorations     Sessions view         Status bar    Notifications
                 (diffed; dots      (grouped, all      (counts;      (transitions
                  and tabs,          states)            weak spin,    into a question
                  pink for a                            loud bg)      or an ending)
@@ -234,6 +234,16 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
   of any `claude` invocation is process startup (S-7), so anything per-row costs ~780 ms × rows whether
   run serially or concurrently. This is why the row detail comes from a file read rather than
   `claude logs` (R-311), and why nothing in the pipeline may grow a per-row subprocess.
+- **When to poll** is the pure `core/pollPlan.ts`. A file that names a session needs it, and so does the visible
+  Sessions view, which also makes the poll read the host when all files are for sandboxes (R-811).
+- **The Sessions view** is a pure model, `core/sessionTree.ts` (groups, order, texts, colours, and the words of
+  `contextValue` that the menus match), and a thin provider, `ui/sessionTree.ts`. While visible, the provider reads
+  the `state.json` of each listed job for the line of detail, at most 8 at a time. `SessionRegistry.orphanRows()`
+  gives the sessions without a file, compared by real path, and `onDidList` fires after every poll, because those can
+  change when no file does. The view's `when` is `sessionFiles.viewEnabled`, which the extension sets when it has
+  started; without it VS Code would start the extension wherever the Explorer is shown (R-810). It holds the setting
+  too: after an update with **Restart Extensions**, `config.…` in a `when` stayed false for a new setting. A command takes a row as its argument, but only
+  its id counts, which is checked and looked up again (R-613).
 - Watching `~/.claude` is a *trigger* only (Tier 2). Watch failure → timers alone, logged once.
 - **Only a question colours a name** (R-306). A badge has the colour of its label, so the states are
   characters with a colour of their own (🟡 🔴 🟢 🔵), or signs with different shapes

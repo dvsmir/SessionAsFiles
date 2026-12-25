@@ -9,9 +9,20 @@
 import * as assert from 'assert';
 import * as vscode from 'vscode';
 
-import { EXTENSION_ID } from './support';
+import { delay, EXTENSION_ID } from './support';
 
 suite('activation', () => {
+  // First in the first file, because nothing can stop the extension again.
+  test('the Explorer alone does not start it, although it has a view there (R-810)', async function () {
+    const extension = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(extension);
+    const views = (extension.packageJSON as { contributes: { views: { explorer: { id: string }[] } } }).contributes.views;
+    assert.deepEqual(views.explorer.map(({ id }) => id), ['sessionFiles.sessions']);
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await delay(2_000);
+    assert.equal(extension.isActive, false);
+  });
+
   test('the extension is installed and activates', async () => {
     const extension = vscode.extensions.getExtension(EXTENSION_ID);
     assert.ok(extension, `extension ${EXTENSION_ID} not found`);

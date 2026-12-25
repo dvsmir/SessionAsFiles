@@ -92,7 +92,6 @@ that has background sessions. Only Windows 11 is tested. Remote development is n
 
 Specified and not built, in [openspec/changes](../openspec/changes/):
 
-- `add-sessions-view`: all sessions in one list, also those without a file
 - `complete-recovery`: recovery on opening, resuming a conversation, removing a session
 - `coordinate-windows`: several windows with the same workspace
 - `confirm-risky-defaults`: stricter confirmation of weaker permission checks

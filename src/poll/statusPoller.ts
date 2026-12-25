@@ -21,14 +21,13 @@ import { config } from '../config';
 import { describe, type Logger } from '../log';
 import type { ClaudeCli } from '../claude/cli';
 import type { Sandboxes } from '../claude/sandboxes';
+import { nextInterval, wantsHostListing, wantsPoll, type PolledSession } from '../core/pollPlan';
 import { splitRef } from '../core/sandbox';
 import type { SessionRegistry } from '../model/registry';
 import type { Tier2 } from '../model/tier2';
 import type { AttachmentManager } from '../attach/attachmentManager';
 
 const TRIGGER_DEBOUNCE_MS = 150;
-const BACKOFF_BASE_MS = 2_000;
-const BACKOFF_MAX_MS = 60_000;
 
 export class StatusPoller implements vscode.Disposable {
   private timer: NodeJS.Timeout | undefined;
@@ -45,7 +44,16 @@ export class StatusPoller implements vscode.Disposable {
     private readonly tier2: Tier2,
     private readonly attachments: AttachmentManager,
     private readonly sandboxes: Sandboxes,
+    /** Whether the user sees the sessions view, which also shows sessions without a file (R-811). */
+    private readonly viewVisible: () => boolean,
   ) {}
+
+  private polled(): PolledSession[] {
+    return this.registry
+      .all()
+      .filter((entry) => entry.id)
+      .map((entry) => ({ sandbox: entry.sandbox, state: entry.derived.state }));
+  }
 
   start(): void {
     this.disposables.push(
@@ -88,19 +96,18 @@ export class StatusPoller implements vscode.Disposable {
       // R-800: one listing in flight at a time. The next tick will pick up whatever changed.
       return;
     }
-    if (this.registry.all().every((entry) => !entry.id)) {
-      // Nothing is bound yet: there is no status to read.
+    const sessions = this.polled();
+    if (!wantsPoll(sessions, this.viewVisible())) {
       this.reschedule();
       return;
     }
 
     this.inFlight = true;
     try {
-      const bound = this.registry.all().filter((entry) => entry.id);
-      const wanted = new Set(bound.flatMap((entry) => entry.sandbox ?? []));
+      const wanted = new Set(sessions.flatMap((entry) => entry.sandbox ?? []));
       let failure: string | undefined;
       const [host, snapshot] = await Promise.all([
-        bound.some((entry) => entry.sandbox === undefined)
+        wantsHostListing(sessions, this.viewVisible())
           ? this.cli.agents().catch((error: unknown) => {
               failure = describe(error);
               return undefined;
@@ -169,22 +176,17 @@ export class StatusPoller implements vscode.Disposable {
   }
 
   private nextInterval(): number | undefined {
-    if (this.failures > 0) {
-      // Exponential backoff with frozen decorations (R-805, R-502): 2 s, 4 s, 8 s … capped at a minute.
-      return Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (this.failures - 1));
-    }
-    if (!vscode.window.state.focused) {
-      return this.sandboxes.isHolding() ? config.poll().idleIntervalMs : undefined;
-    }
-    const bound = this.registry.all().filter((entry) => entry.id);
-    if (bound.length === 0) {
-      return undefined;
-    }
-    const settings = config.poll();
-    const busy =
-      this.attachments.hasAttachments() ||
-      bound.some((entry) => entry.derived.state === 'working' || entry.derived.state === 'needs-input');
-    return busy ? settings.activeIntervalMs : settings.idleIntervalMs;
+    const { activeIntervalMs: activeMs, idleIntervalMs: idleMs } = config.poll();
+    return nextInterval({
+      sessions: this.polled(),
+      viewVisible: this.viewVisible(),
+      focused: vscode.window.state.focused,
+      holdsSandbox: this.sandboxes.isHolding(),
+      hasAttachments: this.attachments.hasAttachments(),
+      failures: this.failures,
+      activeMs,
+      idleMs,
+    });
   }
 
   dispose(): void {

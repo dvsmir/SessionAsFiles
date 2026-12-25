@@ -15,7 +15,9 @@ import {
   isPathInside,
   normalisePath,
   parseAgentRows,
+  rowsWithoutFile,
   samePath,
+  type AgentRow,
 } from '../../core/rows';
 
 /** A 9-key background row: the shape once a job is a couple of seconds old. */
@@ -152,4 +154,21 @@ test('lookup by id falls back to the ≥6-character prefix form (I-3)', () => {
   // An ambiguous prefix resolves to nothing rather than to a guess.
   const twins = parseAgentRows(JSON.stringify([SETTLED, { ...FRESH, id: 'deadbe00' }]));
   assert.equal(findRowById(twins, 'deadbe'), undefined);
+});
+
+test('sessions without a file are split by workspace, compared by real path (R-312, R-314)', () => {
+  const row = (id: string, cwd?: string, state = 'done'): AgentRow => ({ id, cwd, state, kind: 'background' });
+  const rows = [
+    row('aaaaaaa1', 'C:\\Users\\LONGNA~1\\app\\src'),
+    row('aaaaaaa2', '/work/lib'),
+    row('aaaaaaa3', 'D:\\else'),
+    row('aaaaaaa4'),
+    row('aaaaaaa5', 'D:\\app', 'stopped'),
+    row('bbbbbbb1', 'D:\\app'),
+  ];
+  const real = (folder: string): string => folder.replace('C:\\Users\\LONGNA~1\\app', 'D:\\app').replace('/work', '/real');
+  const { inside, outside } = rowsWithoutFile(rows, ['bbbbbb', 'cccccccc'], ['D:\\app', '/real/lib'], real);
+  // Whatever the state: `done` is also a session that waits at its prompt.
+  assert.deepEqual(inside.map(({ id }) => id), ['aaaaaaa1', 'aaaaaaa2', 'aaaaaaa5']);
+  assert.deepEqual(outside.map(({ id }) => id), ['aaaaaaa3', 'aaaaaaa4']);
 });

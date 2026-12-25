@@ -20,7 +20,7 @@
 
 ## Decisions
 
-**A view in the Explorer**, `sessionFiles.sessions`, not a container of its own in the activity bar: sessions are files, and the files are there. Its `when` is `config.sessionFiles.tree.enabled && sessionFiles.active`, and the extension sets `sessionFiles.active` when it has started. Without that condition VS Code would start the extension in every window that shows the Explorer, against R-810. The price: in a workspace that never had a session file, the view appears only after the first command of the extension.
+**A view in the Explorer**, `sessionFiles.sessions`, not a container of its own in the activity bar: sessions are files, and the files are there. Its `when` is `sessionFiles.viewEnabled`, which the extension sets from the setting when it has started. The setting itself is not in the condition: after an update with **Restart Extensions**, VS Code 1.151 kept `config.sessionFiles.tree.enabled` false, and the view was missing. Without a condition VS Code would start the extension in every window that shows the Explorer, against R-810. The price: in a workspace that never had a session file, the view appears only after the first command of the extension.
 
 **A pure model, a thin provider.** `src/core/sessionTree.ts` turns entries and rows into groups and nodes. `src/ui/sessionTree.ts` turns nodes into `TreeItem`s. Order, grouping and the actions that apply are then unit tests.
 
@@ -39,7 +39,7 @@
 
 **Commands accept a node.** `resolveTarget` takes a node with a file as if the file had been passed. Peek, stop and the two copy commands also accept a node without a file. In `Lifecycle` these three need only id, label and state, so their parameter becomes that smaller type. Every command checks the id again, because any caller can pass an argument (R-613).
 
-**Importing** asks for a name, with the session's name as the suggestion, and creates the file in the session's folder, already bound. If the listing no longer has the session at that moment, nothing is created. The rest is the normal way of creating a file, the question about git included.
+**Importing** asks for a name, with the session's name as the suggestion, and creates the file in the session's folder, already bound. If the listing no longer has the session at that moment, nothing is created. When the folder is gone, the file goes to the workspace folder. The rest is the normal way of creating a file, the question about git included, except that the file is not opened: opening attaches, and the session may be in use in a terminal.
 
 **Sessions of other projects** come from the same listing, in a last, collapsed group with the folder as description. Peek and copying are the only actions.
 

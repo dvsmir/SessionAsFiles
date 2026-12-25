@@ -7,6 +7,7 @@
  * authority is unavailable (R-502).
  */
 
+import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
@@ -18,7 +19,7 @@ import {
   type Facts,
   type SandboxStatus,
 } from '../core/derive';
-import { findRowById, isPathInside, samePath, type AgentRow } from '../core/rows';
+import { findRowById, isPathInside, rowsWithoutFile, samePath, type AgentRow } from '../core/rows';
 import { displayNameFromFile } from '../core/names';
 import { splitRef } from '../core/sandbox';
 import type { ParsedSessionFile } from '../core/sessionFile';
@@ -56,6 +57,13 @@ export type SessionEntry = {
   problem?: string;
 };
 
+/**
+ * A session as the actions need it that work without a file (R-313). Every {@link SessionEntry} is one.
+ */
+export type SessionTarget = Pick<SessionEntry, 'id' | 'label' | 'derived' | 'facts' | 'row' | 'sandbox' | 'detail'> & {
+  uri?: vscode.Uri;
+};
+
 /** One poll's findings. `host` is absent when the host listing failed: its rows then stay as they were. */
 export type Listing = {
   host?: AgentRow[];
@@ -80,9 +88,13 @@ export class SessionRegistry implements vscode.Disposable {
   private sandboxes: ReadonlyMap<string, SandboxStatus> = new Map();
   private readonly reportedDuplicates = new Set<string>();
   private readonly changed = new vscode.EventEmitter<vscode.Uri[]>();
+  private readonly listed = new vscode.EventEmitter<void>();
+  private readonly realPaths = new Map<string, string>();
   private readonly disposables: vscode.Disposable[] = [];
 
   readonly onDidChange = this.changed.event;
+  /** Fires after every poll, also when no file changed: sessions without a file may have. */
+  readonly onDidList = this.listed.event;
   status: RegistryStatus = {};
 
   constructor(
@@ -205,6 +217,7 @@ export class SessionRegistry implements vscode.Disposable {
     if (touched.length > 0) {
       this.fire(touched);
     }
+    this.listed.fire();
   }
 
   /**
@@ -224,6 +237,7 @@ export class SessionRegistry implements vscode.Disposable {
   markPollFailure(error: string, at = Date.now()): void {
     this.status = { ...this.status, staleSince: this.status.staleSince ?? at, lastError: error };
     this.fire([...this.entriesByKey.values()].map((e) => e.uri));
+    this.listed.fire();
   }
 
   private recompute(entry: SessionEntry): void {
@@ -318,20 +332,52 @@ export class SessionRegistry implements vscode.Disposable {
   }
 
   /**
-   * R-312 (proposed in openspec/changes/add-sessions-view): background jobs running in this workspace that no `.session` file references. Offered as
-   * "Bind to a new file", never adopted silently.
+   * R-312, R-314: background sessions that no `.session` file names, in this workspace and in other
+   * projects. Offered for import, never adopted silently.
    */
-  orphanRows(): AgentRow[] {
-    const bound = new Set(this.all().map((entry) => entry.id).filter((id): id is string => Boolean(id)));
-    const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
-    return this.rows.filter(
-      (row) =>
-        !bound.has(row.id) &&
-        row.cwd !== undefined &&
-        folders.some((folder) => isPathInside(folder, row.cwd as string)) &&
-        row.state !== 'stopped' &&
-        row.state !== 'done',
+  async orphanRows(): Promise<{ inside: AgentRow[]; outside: AgentRow[] }> {
+    const roots = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+    const rows = this.rows;
+    await Promise.all([...roots, ...rows.flatMap((row) => row.cwd ?? [])].map((folder) => this.realPath(folder)));
+    return rowsWithoutFile(
+      rows,
+      this.all().flatMap((entry) => entry.id ?? []),
+      roots,
+      (folder) => this.realPaths.get(folder) ?? folder,
     );
+  }
+
+  /** The real path of a folder, remembered. A folder that is gone keeps the path it had. */
+  async realPath(folder: string): Promise<string> {
+    let real = this.realPaths.get(folder);
+    if (real === undefined) {
+      real = await fs.realpath(folder).catch(() => folder);
+      this.realPaths.set(folder, real);
+    }
+    return real;
+  }
+
+  /** A session without a file, with the state its row and Claude Code's record of the job give (R-304). */
+  async describeOrphan(row: AgentRow): Promise<SessionTarget> {
+    const { sandbox } = splitRef(row.id);
+    const record = sandbox === undefined ? await this.tier2.jobState(row.id) : row;
+    // The CLI's own words are the only sign of a session that was never prompted.
+    const facts: Facts = {
+      hasTranscript: !awaitsFirstPrompt(record?.needs),
+      everPrompted: false,
+      needs: record?.needs,
+      turnEnded: record?.turnEnded,
+    };
+    return {
+      id: row.id,
+      label: row.name ?? row.id,
+      row,
+      sandbox,
+      facts,
+      detail: record?.detail,
+      derived:
+        sandbox === undefined ? derive(row, facts, true) : deriveSandboxed(row, facts, this.sandboxes.get(sandbox)),
+    };
   }
 
   /** Rows in the same cwd with the same name — used by dangling recovery to offer a rebind (R-150). */
@@ -350,6 +396,7 @@ export class SessionRegistry implements vscode.Disposable {
 
   dispose(): void {
     this.changed.dispose();
+    this.listed.dispose();
     for (const disposable of this.disposables) {
       disposable.dispose();
     }

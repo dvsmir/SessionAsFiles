@@ -22,7 +22,7 @@ import type { ClaudeCli } from '../claude/cli';
 import type { Sandboxes } from '../claude/sandboxes';
 import { resolveCwd } from '../model/cwd';
 import { describe, type Logger } from '../log';
-import type { SessionEntry, SessionRegistry } from '../model/registry';
+import type { SessionEntry, SessionRegistry, SessionTarget } from '../model/registry';
 import type { Tier2 } from '../model/tier2';
 import type { SessionFileStore } from '../store/sessionFileStore';
 import type { AttachmentManager } from '../attach/attachmentManager';
@@ -57,7 +57,7 @@ export class Lifecycle {
 
   /** R-115. Create the file and open it; the session itself starts when the editor opens. */
   async createFile(folder: vscode.Uri, sandbox?: SandboxChoice): Promise<vscode.Uri | undefined> {
-    const name = await vscode.window.showInputBox({
+    const base = await this.askName({
       title: sandbox ? vscode.l10n.t('New session in sandbox {0}', sandbox.name) : vscode.l10n.t('New session'),
       prompt: sandbox
         ? vscode.l10n.t(
@@ -65,7 +65,70 @@ export class Lifecycle {
           )
         : vscode.l10n.t('Name for the session file — it becomes the session name'),
       value: this.suggestName(folder),
-      valueSelection: undefined,
+    });
+    if (base === undefined) {
+      return undefined;
+    }
+
+    const uri = await this.freeUri(folder, base);
+    await this.store.create(uri, { sandbox: sandbox && (await ensureSandbox(this.sandboxes, sandbox)) });
+    await this.created(uri);
+
+    if (sanitiseJobName(base) !== base) {
+      // The CLI's `--name` charset is narrower than the file system's; say so once, do not rename.
+      this.log.info(`session name will be "${sanitiseJobName(base)}" (file name "${base}" contains other characters)`);
+    }
+    await this.open(uri);
+    return uri;
+  }
+
+  /**
+   * R-312. A file for a session that has none, in the session's folder and already bound. It is not
+   * opened: that attaches, and the session may be in use in a terminal.
+   */
+  async importSession(target: SessionTarget): Promise<vscode.Uri | undefined> {
+    const id = this.requireId(target);
+    if (target.uri) {
+      throw new SessionError(
+        'FILE_CONFLICT',
+        vscode.l10n.t('This session already has a file: {0}', vscode.workspace.asRelativePath(target.uri)),
+      );
+    }
+    const base = await this.askName({
+      title: vscode.l10n.t('Import session {0}', target.label),
+      prompt: vscode.l10n.t('Name for the session file'),
+      value: sanitiseJobName(target.label),
+    });
+    if (base === undefined) {
+      return undefined;
+    }
+    const row = findRowById(await this.cli.listingFor([id]), id);
+    if (!row) {
+      throw new SessionError('JOB_MISSING', vscode.l10n.t('Claude Code no longer lists this session.'), id);
+    }
+    const uri = await this.freeUri(await this.importFolder(row), base);
+    await this.store.create(uri, { id: row.id });
+    await this.created(uri);
+    return uri;
+  }
+
+  /** The folder of the session, or the workspace's when that one is gone. */
+  private async importFolder(row: AgentRow): Promise<vscode.Uri> {
+    const own = row.cwd === undefined ? undefined : vscode.Uri.file(row.cwd);
+    if (own && (await this.store.exists(own))) {
+      return own;
+    }
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+    if (!folder) {
+      throw new SessionError('CWD_INVALID', vscode.l10n.t('The folder of this session does not exist any more.'), row.cwd);
+    }
+    return folder;
+  }
+
+  /** The name of a new session file, without the extension. */
+  private async askName(texts: { title: string; prompt: string; value: string }): Promise<string | undefined> {
+    const name = await vscode.window.showInputBox({
+      ...texts,
       validateInput: (value) => {
         const trimmed = value.trim().replace(/\.session$/i, '');
         if (trimmed === '') {
@@ -77,11 +140,10 @@ export class Lifecycle {
         return undefined;
       },
     });
-    if (name === undefined) {
-      return undefined;
-    }
+    return name?.trim().replace(/\.session$/i, '');
+  }
 
-    const base = name.trim().replace(/\.session$/i, '');
+  private async freeUri(folder: vscode.Uri, base: string): Promise<vscode.Uri> {
     const uri = vscode.Uri.joinPath(folder, `${base}.session`);
     if (await this.store.exists(uri)) {
       throw new SessionError(
@@ -89,19 +151,16 @@ export class Lifecycle {
         vscode.l10n.t('{0} already exists.', vscode.workspace.asRelativePath(uri)),
       );
     }
-    await this.store.create(uri, { sandbox: sandbox && (await ensureSandbox(this.sandboxes, sandbox)) });
+    return uri;
+  }
+
+  /** What follows every new file. */
+  private async created(uri: vscode.Uri): Promise<void> {
     await this.registry.refresh(uri);
     // Not awaited: it is a question in a notification, and the session must not wait for the answer.
     offerGitExclude(this.log, this.context, uri).catch((error: unknown) => {
       this.log.warn(`could not offer to exclude session files from git: ${describe(error)}`);
     });
-
-    if (sanitiseJobName(base) !== base) {
-      // The CLI's `--name` charset is narrower than the file system's; say so once, do not rename.
-      this.log.info(`session name will be "${sanitiseJobName(base)}" (file name "${base}" contains other characters)`);
-    }
-    await this.open(uri);
-    return uri;
   }
 
   private suggestName(folder: vscode.Uri): string {
@@ -132,7 +191,7 @@ export class Lifecycle {
     await vscode.commands.executeCommand('vscode.openWith', uri, SessionEditorProvider.viewType);
   }
 
-  async stop(entry: SessionEntry): Promise<void> {
+  async stop(entry: SessionTarget): Promise<void> {
     const id = this.requireId(entry);
     const confirmed = await confirmDestructive(
       vscode.l10n.t('Stop session "{0}"? It will stop working; the file and its transcript stay.', entry.label),
@@ -149,7 +208,9 @@ export class Lifecycle {
         `${result.stderr || result.stdout}`.trim(),
       );
     }
-    await this.registry.refresh(entry.uri);
+    if (entry.uri) {
+      await this.registry.refresh(entry.uri);
+    }
   }
 
   /**
@@ -245,7 +306,7 @@ export class Lifecycle {
    * is repeated there in full: a notification cuts it, and `claude logs` has nothing to show for a
    * session whose process was parked.
    */
-  async peekLogs(entry: SessionEntry): Promise<void> {
+  async peekLogs(entry: SessionTarget): Promise<void> {
     const id = this.requireId(entry);
     const result = await withProgress(vscode.l10n.t('Reading logs for {0}…', entry.label), () =>
       this.cli.logs(id),
@@ -389,7 +450,7 @@ export class Lifecycle {
   }
 
   /** The conversation UUID, from the row when possible and from `state.json` when not (Tier 2). */
-  async conversationId(entry: SessionEntry): Promise<string | undefined> {
+  async conversationId(entry: SessionTarget): Promise<string | undefined> {
     if (entry.row?.sessionId) {
       return entry.row.sessionId;
     }
@@ -400,7 +461,7 @@ export class Lifecycle {
     return state?.sessionId;
   }
 
-  private requireId(entry: SessionEntry): string {
+  private requireId(entry: SessionTarget): string {
     if (!entry.id) {
       throw new SessionError(
         'JOB_MISSING',

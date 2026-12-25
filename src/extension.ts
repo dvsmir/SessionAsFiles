@@ -32,17 +32,22 @@ import { StatusPoller } from './poll/statusPoller';
 import { SessionFileStore } from './store/sessionFileStore';
 import { SessionDecorationProvider } from './ui/decorations';
 import { AttentionTracker } from './ui/attention';
+import { SessionTree } from './ui/sessionTree';
 import { SessionStatusBar } from './ui/statusBar';
 
-export function activate(context: vscode.ExtensionContext): void {
+/** What the integration tests get from the extension: VS Code has no way to read the rows of a view. */
+export type TestApi = { sessionTree?: SessionTree };
+
+export function activate(context: vscode.ExtensionContext): TestApi | undefined {
+  const api: TestApi | undefined = context.extensionMode === vscode.ExtensionMode.Test ? {} : undefined;
   const log = new Logger();
   log.setLevel(config.logLevel());
   context.subscriptions.push(log);
   log.info(`activating on ${process.platform}, VS Code ${vscode.version}`);
 
   if (vscode.workspace.isTrusted) {
-    void activateTrusted(context, log);
-    return;
+    void activateTrusted(context, log, api);
+    return api;
   }
 
   void vscode.commands.executeCommand('setContext', 'sessionFiles.untrusted', true);
@@ -54,13 +59,23 @@ export function activate(context: vscode.ExtensionContext): void {
         disposable.dispose();
       }
       void vscode.commands.executeCommand('setContext', 'sessionFiles.untrusted', false);
-      void activateTrusted(context, log);
+      void activateTrusted(context, log, api);
     }),
   );
+  return api;
 }
 
-async function activateTrusted(context: vscode.ExtensionContext, log: Logger): Promise<void> {
+/**
+ * The view waits for this, so that the Explorer alone does not start the extension (R-810). The setting is not
+ * in the view's `when`: a window that was open during the update did not see a setting that came with it.
+ */
+function showView(): void {
+  void vscode.commands.executeCommand('setContext', 'sessionFiles.viewEnabled', config.treeEnabled());
+}
+
+async function activateTrusted(context: vscode.ExtensionContext, log: Logger, api?: TestApi): Promise<void> {
   void vscode.commands.executeCommand('setContext', 'sessionFiles.untrusted', false);
+  showView();
 
   const sandboxes = new Sandboxes(log, { sandboxExecutablePath: () => config.sandboxExecutablePath() });
   const cli = new ClaudeCli(
@@ -80,7 +95,11 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
   const decorations = new SessionDecorationProvider(log, registry, attachments, context);
   const attention = new AttentionTracker(log, registry, attachments, context);
   const statusBar = new SessionStatusBar(registry);
-  const poller = new StatusPoller(log, cli, registry, tier2, attachments, sandboxes);
+  const tree = new SessionTree(log, registry, attachments, tier2);
+  if (api) {
+    api.sessionTree = tree;
+  }
+  const poller = new StatusPoller(log, cli, registry, tier2, attachments, sandboxes, () => tree.visible);
   const fileOps = new FileOperations(log, cli, registry, attachments, dispatcher, poller);
 
   context.subscriptions.push(
@@ -90,6 +109,8 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
     decorations,
     attention,
     statusBar,
+    tree,
+    tree.onDidShow(() => poller.trigger('sessions view shown')),
     poller,
     fileOps,
     vscode.window.registerCustomEditorProvider(
@@ -109,6 +130,8 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
       // the poll that follows only repaints files whose state actually changed.
       decorations.refresh(registry.all().map((entry) => entry.uri));
       statusBar.render();
+      showView();
+      tree.refresh();
       poller.trigger('settings changed');
     }),
   );

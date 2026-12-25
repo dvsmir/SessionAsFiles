@@ -137,10 +137,10 @@ export function terminalTab(name: string): vscode.Tab | undefined {
 export type ShellJob = { id: string; name: string; fileUri: vscode.Uri };
 
 /**
- * Starts a bounded `--exec` shell job (real supervisor, zero token cost, cli-contract §3) and binds a
- * new `.session` file to it by hand. The caller removes the job with {@link removeJobs}.
+ * Starts a bounded `--exec` shell job (real supervisor, zero token cost, cli-contract §3). The caller
+ * removes it with {@link removeJobs}.
  */
-export async function startShellJob(prefix: string, seconds = 300): Promise<ShellJob> {
+export async function startJobWithoutFile(prefix: string, seconds = 300): Promise<{ id: string; name: string }> {
   const root = workspaceRoot();
   const name = `${prefix}-${Date.now().toString(36)}`;
   const dispatchTime = Date.now();
@@ -154,7 +154,13 @@ export async function startShellJob(prefix: string, seconds = 300): Promise<Shel
     async () => findDispatchedRow(await rows(), { cwd: root, name, dispatchTime }),
     { timeoutMs: 60_000, intervalMs: 1_000 },
   );
-  const fileUri = vscode.Uri.file(path.join(root, `${name}.session`));
-  fs.writeFileSync(fileUri.fsPath, `${row.id}\n`, 'utf8');
-  return { id: row.id, name, fileUri };
+  return { id: row.id, name };
+}
+
+/** {@link startJobWithoutFile}, and a new `.session` file bound to the job by hand. */
+export async function startShellJob(prefix: string, seconds = 300): Promise<ShellJob> {
+  const { id, name } = await startJobWithoutFile(prefix, seconds);
+  const fileUri = vscode.Uri.file(path.join(workspaceRoot(), `${name}.session`));
+  fs.writeFileSync(fileUri.fsPath, `${id}\n`, 'utf8');
+  return { id, name, fileUri };
 }

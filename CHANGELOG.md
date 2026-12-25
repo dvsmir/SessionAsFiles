@@ -6,6 +6,28 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-25
+
+### Fixed
+
+- The Sessions view was missing, and the status bar item did nothing, after an update from a version without the view
+  with **Restart Extensions** instead of a window reload.
+
+## [0.4.0] — 2026-12-25
+
+### Added
+
+- A **Sessions** view in the Explorer: all sessions of the workspace, grouped by state, each with a chat icon in the
+  colour of its state, its age, its folder and what Claude Code says about the work. `sessionFiles.tree.enabled`
+  turns it off.
+- The view also lists background sessions that have no file, such as those started in a terminal. **Import Session
+  to File…** creates a file for one.
+- `sessionFiles.tree.showOtherProjects` adds the sessions of other projects, read-only.
+
+### Changed
+
+- The status bar item goes to the Sessions view. With the view turned off it opens the list as before.
+
 ## [0.3.1] — 2026-12-25
 
 ### Fixed
