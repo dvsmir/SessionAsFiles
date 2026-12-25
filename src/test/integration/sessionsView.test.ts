@@ -235,7 +235,8 @@ process.stdout.write(args[0] === 'agents' ? fs.readFileSync(path.join(__dirname,
       assert.equal(asked, 0);
     } finally {
       Object.assign(vscode.window, { showInputBox, showInformationMessage });
-      fs.rmSync(repo, { recursive: true, force: true });
+      // VS Code's git extension may still be reading the new repository, which blocks the removal on Windows.
+      fs.rmSync(repo, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     }
   });
 
