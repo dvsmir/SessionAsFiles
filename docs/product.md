@@ -98,6 +98,10 @@ Specified and not built, in [openspec/changes](../openspec/changes/):
 - `report-environment-problems`: sign-in, version and supervisor problems named as such
 - `add-first-use-guidance`: explanations at the first use, and missing facts in the README
 
+The aim is sessions of any coding agent as files, with Claude Code as the first one supported. Support for another
+agent has no specification yet. It needs sessions that run without a terminal, can be attached to again, and report
+their state.
+
 Ideas without a specification: showing a conversation read-only, sending the selected text or a file reference to
 a session, renaming a session from VS Code while it is attached, worktree sessions, forking a session into a new
 file, pull request and cost details, remote development.

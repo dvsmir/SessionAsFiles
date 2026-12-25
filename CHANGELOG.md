@@ -6,6 +6,10 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+### Changed
+
+- The README is a short introduction. Every feature and setting in detail is in `docs/guide.md`.
+
 ## [0.5.2] — 2026-12-25
 
 ### Changed
