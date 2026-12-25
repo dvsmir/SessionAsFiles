@@ -6,6 +6,13 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.2.3] — 2026-12-25
+
+### Removed
+
+- **Show question** in the notification for a waiting session. It opened a separate read-only document;
+  **Answer** opens the session, where the question is.
+
 ## [0.2.2] — 2026-12-25
 
 ### Added

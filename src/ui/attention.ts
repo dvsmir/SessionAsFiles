@@ -219,18 +219,17 @@ export class AttentionTracker implements vscode.Disposable {
     // one is the primary button: for a failure that is the output, because it says why.
     const mute = vscode.l10n.t("Don't notify for this session");
     let open = vscode.l10n.t('Open');
-    let show = vscode.l10n.t('Show output');
+    const show = vscode.l10n.t('Show output');
 
     let choice: string | undefined;
     switch (kind) {
       case 'needs-input': {
         open = vscode.l10n.t('Answer');
-        show = vscode.l10n.t('Show question');
         // Quoted, so it reads as the session's words. A question is not a fault: no warning icon.
         const message = item.needs
           ? vscode.l10n.t('Claude Code session "{0}" is waiting for your answer: “{1}”', item.label, clipQuote(item.needs))
           : vscode.l10n.t('Claude Code session "{0}" is waiting for your answer.', item.label);
-        choice = await vscode.window.showInformationMessage(message, open, show, mute);
+        choice = await vscode.window.showInformationMessage(message, open, mute);
         break;
       }
       case 'done':

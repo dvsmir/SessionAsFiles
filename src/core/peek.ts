@@ -1,6 +1,6 @@
 /**
  * Text for the two places a session's own words are shown: the question quoted in a notification
- * (R-331) and the read-only snapshot behind *Show question* / *Show output* (Peek Session Output). Pure.
+ * (R-331) and the read-only snapshot behind *Show output* (Peek Session Output). Pure.
  */
 
 /** Longest question quoted in a notification. The whole one is a click away, in the snapshot. */

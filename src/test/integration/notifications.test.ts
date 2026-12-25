@@ -70,7 +70,7 @@ suite('#7: notification wording', () => {
       {
         severity: 'info',
         message: 'Claude Code session "MyApp" is waiting for your answer: “Keep both?”',
-        actions: ['Answer', 'Show question', MUTE],
+        actions: ['Answer', MUTE],
       },
     ]);
   });
@@ -83,7 +83,7 @@ suite('#7: notification wording', () => {
       {
         severity: 'info',
         message: 'Claude Code session "Q" is waiting for your answer.',
-        actions: ['Answer', 'Show question', MUTE],
+        actions: ['Answer', MUTE],
       },
       { severity: 'info', message: 'Claude Code session "D" finished.', actions: ['Open', 'Show output', MUTE] },
       { severity: 'error', message: 'Claude Code session "F" failed.', actions: ['Show output', 'Open', MUTE] },

@@ -785,14 +785,14 @@ status bar — and are complete regardless of whether a badge is shown.
 
   | Kind | Message | Actions, primary first | Icon |
   | --- | --- | --- | --- |
-  | question | *Claude Code session "fix-auth" is waiting for your answer: “Run npm install?”* | Answer · Show question · Don't notify for this session | information |
+  | question | *Claude Code session "fix-auth" is waiting for your answer: “Run npm install?”* | Answer · Don't notify for this session | information |
   | done | *Claude Code session "fix-auth" finished.* | Open · Show output · Don't notify for this session | information |
   | failed | *Claude Code session "fix-auth" failed.* | Show output · Open · Don't notify for this session | error |
 
   The quoted text is the Tier 2 `needs` text, on one line, cut to 120 characters with `…`; without it
-  the message ends at *your answer.* Answer and Open run `sessionFiles.open`. Show question and Show
-  output run `sessionFiles.peekLogs`, which opens at the newest output and, for a waiting session, ends
-  with the whole question. Don't notify is per file and lifts by itself when the file is bound to a
+  the message ends at *your answer.* Answer and Open run `sessionFiles.open`. A question
+  offers no way to read it elsewhere: answering shows it in the session itself. Show output runs
+  `sessionFiles.peekLogs`, which opens at the newest output. Don't notify is per file and lifts by itself when the file is bound to a
   different job or deleted; its confirmation says so.
 - R-332 Coalesce: >2 notifications within 5 s collapse into one summary (*"3 Claude Code sessions
   are waiting for your answer"*) whose action opens the sessions pick.
