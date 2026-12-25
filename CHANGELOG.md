@@ -6,6 +6,8 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-25
+
 ### Added
 
 - **Restart Session in the context menus**: right-click a `.session` file in the Explorer, or the

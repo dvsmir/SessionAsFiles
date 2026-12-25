@@ -16,7 +16,7 @@ export type RecordedAttachment = {
   file: string;
   jobId: string;
   terminalName: string;
-  /** Where its tab was. Absent for a terminal in the panel, and in records from before 0.3. */
+  /** Where its tab was. Absent for a terminal in the panel, and in records from before 0.2.1. */
   position?: TabPosition;
 };
 
