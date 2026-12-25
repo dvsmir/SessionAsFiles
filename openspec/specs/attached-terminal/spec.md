@@ -21,11 +21,11 @@ The terminal MUST be started with an executable and a list of arguments, never w
 - **THEN** the session attaches as usual
 
 ### Requirement: R-122 The tab is named after the file
-The tab SHALL carry the name of the file. It MUST NOT show the state of the session, because VS Code cannot change a terminal's icon, colour or name after it was created, and an outdated state would mislead.
+The tab SHALL carry the name of the file. Its icon is the same in every state, because VS Code cannot change a terminal's icon or name after it was created.
 
 #### Scenario: Session finishes while attached
 - **WHEN** an attached session changes state
-- **THEN** the Explorer and the status bar show it and the tab stays as it was
+- **THEN** the name and the icon of its tab stay as they were, and the state is shown as R-309 says
 
 ### Requirement: R-122a Tab names are unique in a window
 When a terminal with the same name exists, the system MUST add the name of the parent folder, and a number if that is taken too. The name is how a terminal is recognised after a reload.
@@ -97,3 +97,21 @@ Losing a session to another viewer looks the same as detaching. When an attached
 #### Scenario: Another window took over
 - **WHEN** another window attaches to the session
 - **THEN** the terminal here closes without an error, and the badge still shows the session's real state
+
+### Requirement: R-309 The tab shows the state
+The tab of an attached session SHALL have the same badge and name colour as its file in the Explorer, and change with it. This includes tabs that VS Code restored.
+
+#### Scenario: Question in another tab
+- **WHEN** a session in a tab that is not active needs input
+- **THEN** its tab has a yellow dot and a pink name
+
+#### Scenario: After a reload
+- **WHEN** the window is reloaded with three attached sessions
+- **THEN** each tab shows the state of its own session
+
+### Requirement: R-309 No state rather than a wrong one
+When the system cannot tell which session a tab belongs to, or VS Code does not support this, the tab MUST NOT show a state. That is not an error. The Explorer and the status bar show the state in any case.
+
+#### Scenario: Tab not recognised
+- **WHEN** the terminals in the editor area cannot be matched with certainty
+- **THEN** the tabs in question have no badge, and the files have theirs

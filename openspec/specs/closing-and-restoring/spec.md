@@ -96,4 +96,8 @@ Claude Code ends the process of a session that has been idle for long and starts
 
 #### Scenario: Idle for hours
 - **WHEN** a session is listed without a process id
-- **THEN** its state is unchanged, its badge has no strong colour, and the tooltip explains it
+- **THEN** its state and its badge are unchanged, and the tooltip explains it
+
+#### Scenario: First seconds
+- **WHEN** a session is listed as working without a process id
+- **THEN** its state is *working*
