@@ -1,6 +1,7 @@
 /**
  * The whole `.session` file format: a job id on the first line, and nothing else that is parsed
- * (R-200). Pure — no `vscode`, no I/O, so the property tests run without an extension host.
+ * (R-200). For a session in a Docker sandbox the line is `<sandbox>/<job id>`, and before it has
+ * started, `<sandbox>/` (R-651). Pure — no `vscode`, no I/O, so the property tests run without an extension host.
  *
  * Reading is liberal, writing is strict (R-201). Everything from the first line break onward is
  * inert (R-213) and must survive write-back byte for byte (R-220) — which is why the replacement
@@ -8,12 +9,20 @@
  */
 
 import { CANONICAL_ID_RE, SHORT_ID_RE, UUID_RE, shortIdFromUuid } from './ids';
+import { isSandboxName, joinRef, splitRef } from './sandbox';
 
 export type ParsedSessionFile =
-  | { kind: 'unbound' }
+  | {
+      kind: 'unbound';
+      /** The sandbox the session will start in; absent for the host. */
+      sandbox?: string;
+    }
   | {
       kind: 'bound';
-      /** Lowercased, and reduced to the short form when the file held a UUID. */
+      /**
+       * The session reference: the job id, after `<sandbox>/` when it is in one. The job id is
+       * lowercased, and reduced to the short form when the file held a UUID.
+       */
       id: string;
       /** False when the first line was not already exactly the canonical 8-hex id. */
       canonical: boolean;
@@ -61,16 +70,23 @@ export function parseSessionText(text: string): ParsedSessionFile {
     value = labelled[1];
     prefixed = true;
   }
-  const lower = value.toLowerCase();
+  const { sandbox, jobId } = splitRef(value);
+  if (sandbox !== undefined && !isSandboxName(sandbox)) {
+    return { kind: 'unparseable', firstLine, reason: 'the part before the slash is not a sandbox name' };
+  }
+  if (sandbox !== undefined && jobId === '') {
+    return { kind: 'unbound', sandbox };
+  }
+  const lower = jobId.toLowerCase();
 
   if (UUID_RE.test(lower)) {
-    return { kind: 'bound', id: shortIdFromUuid(lower), canonical: false, source: 'uuid' };
+    return { kind: 'bound', id: joinRef(sandbox, shortIdFromUuid(lower)), canonical: false, source: 'uuid' };
   }
   if (SHORT_ID_RE.test(lower)) {
-    const canonical = !prefixed && firstLine === lower && CANONICAL_ID_RE.test(lower);
+    const canonical = !prefixed && firstLine === joinRef(sandbox, lower) && CANONICAL_ID_RE.test(lower);
     return {
       kind: 'bound',
-      id: lower,
+      id: joinRef(sandbox, lower),
       canonical,
       source: prefixed ? 'prefixed' : 'short',
     };
@@ -156,7 +172,7 @@ export function parseSessionBytes(bytes: Uint8Array): ParsedSessionFile {
   return parseSessionText(firstLineOfBytes(bytes));
 }
 
-/** The exact content of a file the extension creates from scratch (R-201). */
-export function newSessionFileContent(id?: string): string {
-  return id ? `${id}\n` : '';
+/** The exact content of a file the extension creates from scratch (R-201, R-651). */
+export function newSessionFileContent(firstLine?: string): string {
+  return firstLine ? `${firstLine}\n` : '';
 }

@@ -22,9 +22,14 @@ export type DerivedState =
   | 'done'
   | 'failed'
   | 'stopped'
+  /** Its sandbox is not running. The conversation is kept; opening the file resumes it (R-656). */
+  | 'sandbox-stopped'
   | 'dangling'
   | 'unbound'
   | 'unknown';
+
+/** `unknown`: Docker Sandboxes, or the sandbox itself, did not answer. */
+export type SandboxStatus = 'running' | 'stopped' | 'missing' | 'unknown';
 
 export type Facts = {
   /** Does a transcript exist for this session yet? A never-prompted session has none (R-152). */
@@ -78,6 +83,38 @@ export function derive(row: AgentRow | undefined, facts: Facts = NO_FACTS, bound
       // Unknown future enum value: neutral, never a crash and never a failure (R-713).
       return { state: 'unknown', parked, tier1Evidence: false };
   }
+}
+
+/**
+ * The same for a session in a sandbox (R-656). `row` may be the last one read before the sandbox
+ * stopped. `status` is undefined until the first poll.
+ */
+export function deriveSandboxed(
+  row: AgentRow | undefined,
+  facts: Facts,
+  status: SandboxStatus | undefined,
+): Derived {
+  if (status === 'missing') {
+    return derive(undefined, facts, true);
+  }
+  if (!row) {
+    // Only a sandbox that answered can say the session is gone.
+    const state = status === 'running' ? 'dangling' : status === 'stopped' ? 'sandbox-stopped' : 'unknown';
+    return { state, parked: false, tier1Evidence: false };
+  }
+  // Stopping the sandbox ends a turn, and an unused prompt; the CLI lists both as `failed` afterwards.
+  // That is not a failure of the session. A question or an ending is still what it was.
+  const interrupted = row.state === 'failed' && row.interrupted === true;
+  const derived = derive(row, facts, true);
+  if (interrupted || (status === 'stopped' && (derived.state === 'working' || derived.state === 'awaiting-first'))) {
+    return { state: 'sandbox-stopped', parked: false, tier1Evidence: false };
+  }
+  return derived;
+}
+
+/** Whether a `needs` text is the CLI's "never prompted" one. */
+export function awaitsFirstPrompt(needs: string | undefined): boolean {
+  return needs !== undefined && NEEDS_FIRST_PROMPT.test(needs);
 }
 
 function deriveBlocked(row: AgentRow, facts: Facts, parked: boolean): Derived {

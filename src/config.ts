@@ -44,6 +44,11 @@ export const config = {
     return value ? value : undefined;
   },
 
+  sandboxExecutablePath(): string | undefined {
+    const value = scoped().get<string>('sandboxExecutablePath')?.trim();
+    return value ? value : undefined;
+  },
+
   cwdStrategy(resource?: vscode.Uri): CwdStrategy {
     return str(scoped(resource), 'cwdStrategy', ['fileFolder', 'workspaceRoot', 'gitRoot'], 'fileFolder');
   },

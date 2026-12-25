@@ -346,6 +346,10 @@ Always includes teardown: every job created by a test is `claude rm`'d, and the 
 rather than assuming the directory is empty — during the spikes it never was, because concurrent work
 was running (S-4's baseline note).
 
+**Sandboxes** (`sandbox.test.ts`, skipped without a working `sbx`): the menu action creates sandbox, file
+and session; a job goes on for 50 s after the tab is closed; the sandbox then stops by itself and the file
+says so; opening the file attaches to the same session (R-652…R-657).
+
 ### Terminal lifecycle (real window, automated)
 
 Reload and detach were assumed to be manual-matrix items. They are not — S-2/S-3 drove both with **no

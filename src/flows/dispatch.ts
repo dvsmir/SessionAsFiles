@@ -19,13 +19,15 @@
 
 import * as vscode from 'vscode';
 
-import { ELEVATED_PERMISSION_MODES } from '../core/argv';
+import { ELEVATED_PERMISSION_MODES, type DispatchDefaults } from '../core/argv';
 import { classifyDispatchExit } from '../core/dispatchFailure';
-import { findDispatchedRow } from '../core/rows';
+import { findDispatchedRow, type AgentRow } from '../core/rows';
+import { toGuestPath, type SandboxInfo } from '../core/sandbox';
 import { sanitiseJobName } from '../core/names';
 import { config } from '../config';
 import { SessionError } from '../errors';
-import type { ClaudeCli, DispatchOutcome } from '../claude/cli';
+import type { ClaudeCli, DispatchOutcome, SandboxTarget } from '../claude/cli';
+import type { Sandboxes } from '../claude/sandboxes';
 import { redactText, type Logger } from '../log';
 import type { SessionEntry, SessionRegistry } from '../model/registry';
 import { assertCwdAllowed } from '../model/cwd';
@@ -45,6 +47,7 @@ export class Dispatcher {
     private readonly store: SessionFileStore,
     private readonly registry: SessionRegistry,
     private readonly context: vscode.ExtensionContext,
+    private readonly sandboxes: Sandboxes,
   ) {}
 
   /** The job id for this file, creating and binding a job if the file is still unbound. */
@@ -81,8 +84,41 @@ export class Dispatcher {
   }
 
   /** The exact command a dispatch for this file would run: its real name and flags (R-118). */
-  commandLineFor(entry: SessionEntry): Promise<string> {
-    return this.cli.dispatchCommandLine(sanitiseJobName(entry.label), config.defaults(entry.uri));
+  async commandLineFor(entry: SessionEntry): Promise<string> {
+    const plan = await this.planFor(entry);
+    return await this.cli.dispatchCommandLine(sanitiseJobName(entry.label), plan.defaults, plan.sandbox);
+  }
+
+  /**
+   * Flags and place. In a sandbox every folder has to be named by its path in there, and one that is not
+   * shared with it cannot be used: the working directory is then an error, an extra directory is left out.
+   */
+  private async planFor(entry: SessionEntry): Promise<{
+    defaults: DispatchDefaults;
+    sandbox?: SandboxTarget;
+    info?: SandboxInfo;
+  }> {
+    const defaults = config.defaults(entry.uri);
+    if (entry.sandbox === undefined) {
+      return { defaults };
+    }
+    const info = await this.sandboxes.require(entry.sandbox);
+    const cwd = toGuestPath(info.mounts, entry.cwd);
+    if (cwd === undefined) {
+      throw new SessionError(
+        'CWD_INVALID',
+        `${entry.cwd} is not shared with the Docker sandbox "${info.name}".`,
+        `mounts: ${info.mounts.map((mount) => mount.host).join(', ')}`,
+      );
+    }
+    const addDirs = (defaults.addDirs ?? []).flatMap((dir) => {
+      const guest = toGuestPath(info.mounts, dir);
+      if (guest === undefined) {
+        this.log.warn(`${dir} is not shared with sandbox ${info.name}: starting without --add-dir for it`);
+      }
+      return guest === undefined ? [] : [guest];
+    });
+    return { defaults: { ...defaults, addDirs }, sandbox: { name: info.name, cwd }, info };
   }
 
   private startDispatch(entry: SessionEntry, token?: vscode.CancellationToken): Promise<string> {
@@ -95,22 +131,32 @@ export class Dispatcher {
     const cwd = entry.cwd;
     assertCwdAllowed(cwd, entry.uri);
 
-    const defaults = config.defaults(entry.uri);
+    const { defaults, sandbox, info } = await this.planFor(entry);
     await this.confirmElevatedMode(defaults.permissionMode);
 
     const name = sanitiseJobName(entry.label);
-    const outcome = await this.cli.dispatch(name, cwd, defaults);
+    // The clock in a sandbox is not this machine's, so `startedAt` cannot be compared with the dispatch
+    // time. What was not there before the dispatch is what it created.
+    const before = new Set(info ? (await this.sandboxes.rows(info)).map((row) => row.id) : []);
+    const outcome = await this.cli.dispatch(name, cwd, defaults, sandbox);
     if (outcome.result.code !== 0) {
-      throw exitFailure(outcome);
+      throw exitFailure(outcome, sandbox !== undefined);
     }
 
-    const row = await this.resolveRow(outcome.name, cwd, outcome.dispatchTime, token);
+    const row = await this.resolveRow(
+      info
+        ? async () => (await this.sandboxes.rows(info)).filter((candidate) => !before.has(candidate.id))
+        : () => this.cli.agents({ timeoutMs: 15_000 }),
+      { name, cwd, dispatchTime: info ? 0 : outcome.dispatchTime },
+      sandbox === undefined,
+      token,
+    );
     if (row.state === 'failed') {
       throw new SessionError(
         'DISPATCH_FAILED',
         'The background session failed immediately after starting.',
         `job ${row.id}\n${outcome.commandLine}`,
-        { commandLine: outcome.commandLine, remedy: { kind: 'jobLogs', cwd, jobId: row.id } },
+        { commandLine: outcome.commandLine, ...(sandbox ? {} : { remedy: { kind: 'jobLogs', cwd, jobId: row.id } }) },
       );
     }
 
@@ -122,9 +168,9 @@ export class Dispatcher {
 
   /** R-222. Newest matching row wins; the poll is the only way to learn the id. */
   private async resolveRow(
-    name: string,
-    cwd: string,
-    dispatchTime: number,
+    list: () => Promise<AgentRow[]>,
+    criteria: { name: string; cwd: string; dispatchTime: number },
+    onHost: boolean,
     token?: vscode.CancellationToken,
   ): Promise<{ id: string; state?: string }> {
     const deadline = Date.now() + RESOLVE_TIMEOUT_MS;
@@ -139,14 +185,14 @@ export class Dispatcher {
 
       let rows;
       try {
-        rows = await this.cli.agents({ timeoutMs: 15_000 });
+        rows = await list();
       } catch (error) {
         // A single failed listing is not a failed dispatch: keep trying until the deadline.
         this.log.debug(`listing failed while resolving a new job: ${String(error)}`);
         continue;
       }
 
-      const row = findDispatchedRow(rows, { cwd, name, dispatchTime });
+      const row = findDispatchedRow(rows, criteria);
       if (row) {
         return row;
       }
@@ -155,8 +201,8 @@ export class Dispatcher {
     throw new SessionError(
       'RESOLVE_TIMEOUT',
       'The session started but could not be identified, so nothing was written to the file.',
-      `name=${name} cwd=${cwd} dispatchTime=${dispatchTime}`,
-      { remedy: { kind: 'agentView', cwd } },
+      `name=${criteria.name} cwd=${criteria.cwd} dispatchTime=${criteria.dispatchTime}`,
+      onHost ? { remedy: { kind: 'agentView', cwd: criteria.cwd } } : {},
     );
   }
 
@@ -189,12 +235,13 @@ export class Dispatcher {
  * The CLI's own sentence travels with the error so the placeholder can show it, instead of leaving
  * the reason in the output channel only (issue #1).
  */
-function exitFailure(outcome: DispatchOutcome): SessionError {
+function exitFailure(outcome: DispatchOutcome, sandboxed: boolean): SessionError {
   const failure = classifyDispatchExit(outcome.result);
   const detail = `${outcome.commandLine}\nexit ${outcome.result.code}\n${outcome.result.stderr || outcome.result.stdout}`.trim();
   const context = { commandLine: outcome.commandLine, output: redactText(failure.output) };
 
-  if (failure.kind === 'folderNotTrusted') {
+  // The fixes run on this machine, so they are no help for a session in a sandbox.
+  if (failure.kind === 'folderNotTrusted' && !sandboxed) {
     return new SessionError(
       'FOLDER_NOT_TRUSTED',
       vscode.l10n.t('Claude Code does not trust {0} yet.', outcome.cwd),

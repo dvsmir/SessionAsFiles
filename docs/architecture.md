@@ -37,6 +37,7 @@ problem is solved by the CLI's supervisor (contract B-1…B-9), so everything he
 | Component | Responsibility | Must not |
 | --- | --- | --- |
 | **ClaudeCli** | Resolve the executable **through to a native binary** (R-701), capability-probe, spawn argv arrays, parse `agents --json`, log every invocation | Build shell strings; spawn any interpreter or `.cmd`/`.ps1`; touch the filesystem state tree |
+| **Sandboxes** | Everything `sbx`: list, create, run `claude` inside, read a sandbox's sessions, hold it running while needed (R-650…R-659). `ClaudeCli` sends a reference `<sandbox>/<id>` here, so callers do not tell the two apart | Start a stopped sandbox to read its status; keep one running after VS Code |
 | **SessionFileStore** | Read the id from line 1, replace line 1 on write with CAS | Parse, interpret or transmit anything after line 1 |
 | **SessionRegistry** | Own the map *file URI → binding + derived state*; emit change events; reconcile files against jobs; hold orphans | Spawn processes or render UI |
 | **StatusPoller** | Adaptive cadence, single in-flight poll, filesystem watch trigger, backoff; opportunistic `state.json` `detail` read for the row annotation (R-311) | **Derive state** from Tier 2 files — the annotation is cosmetic and its absence is never an error |
@@ -356,6 +357,8 @@ into a notification body (R-500). Full user-facing wording lives in `troubleshoo
 | `JOB_MISSING` | Binding absent from `--json --all` | Recover… | `?` badge, waits for the user (R-151) |
 | `ATTACH_FAILED` | `No job matching …` | Recover… | Immediate reconcile first |
 | `POLL_FAILED` | Spawn/parse failure ×N | Show Output | Backoff; decorations frozen + stale tooltip |
+| `SANDBOX_UNAVAILABLE` | `sbx` not found, or it exits non-zero | Follow `sbx`'s own message | Sandboxed sessions keep their last state or show `?`; host sessions are unaffected |
+| `SANDBOX_MISSING` | The named sandbox is not in `sbx ls --json` | Recover… | Its sessions are gone with it. Recovery asks for another sandbox |
 | `FILE_CONFLICT` | CAS mismatch after retry | Reload file | Binding not written; session still running and recoverable via orphan import |
 | `FILE_UNPARSEABLE` | First line is neither empty nor an id | Edit file | Open as text + diagnostic; never dispatched from (R-212, R-613) |
 | `ELEVATED_DEFAULTS` | `defaults.permissionMode` is `auto`/`dontAsk`/`bypassPermissions` | Review… | Modal confirm once per workspace, else fall back to `default` (R-622) |
@@ -390,7 +393,7 @@ alarms, and one of them (eviction) fires every time the user attaches from a sec
 
 | Layer | Approach |
 | --- | --- |
-| **Pure units** | `derive()` cross-product; id reading (bare short id, UUID, `id:` prefix, whitespace, garbage → R-212); argv builders (assert no shell metacharacter ever reaches a command line, and that the only file-derived argument matches `/^[0-9a-f]{6,8}$/`); cwd resolution |
+| **Pure units** | `derive()` cross-product; id reading (bare short id, UUID, `id:` prefix, whitespace, garbage → R-212); argv builders (assert no shell metacharacter ever reaches a command line, and that the only file-derived arguments are an id matching `/^[0-9a-f]{6,8}$/` and a valid sandbox name); cwd resolution |
 | **Property tests** | First-line replacement over a generated corpus (CRLF, LF, no trailing newline, empty file, BOM, unicode, long inert bodies) — assert byte-identity from the first line break onward, and that the written form is always canonical |
 | **Fake CLI harness** | A scenario replayer **injected at the `ClaudeCli` seam** — scripted `--json` sequences, delays, malformed JSON, unknown enum values, a mutating `startedAt`, a key set that grows between polls. Covers the whole error taxonomy deterministically with no real agents. It is *not* a script on `PATH`: R-701 resolves to a native executable and `.cmd` + `shell:false` fails by design (S-9), so a shim fake could not exercise the production spawn path anyway |
 | **Spawn-path tests** | The part the fake cannot cover: resolution against the four real shim shapes (`.cmd`, `.ps1`, extensionless, native) must reach the native `.exe`, and direct `shell:false` spawns of the first three must fail (`EINVAL`/`EFTYPE`/`ENOENT`) — pinning *why* resolution exists. Plus the injection canary: an argv element of exactly `&&`, and one of exactly `\|`, must have no side effect and lose no stdout (R-610a) |

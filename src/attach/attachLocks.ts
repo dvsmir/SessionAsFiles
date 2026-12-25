@@ -44,8 +44,9 @@ export class AttachLocks implements vscode.Disposable {
     private readonly storage: vscode.Uri,
   ) {}
 
+  /** A session in a sandbox is `<sandbox>/<id>`; a sandbox name cannot contain `@`. */
   private fileFor(jobId: string): vscode.Uri {
-    return vscode.Uri.joinPath(this.storage, 'attach-locks', `${jobId}.json`);
+    return vscode.Uri.joinPath(this.storage, 'attach-locks', `${jobId.replace('/', '@')}.json`);
   }
 
   /** Whoever else currently claims this job, if the claim is fresh. */

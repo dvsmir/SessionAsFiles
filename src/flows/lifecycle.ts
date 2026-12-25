@@ -17,7 +17,10 @@ import { sanitiseJobName } from '../core/names';
 import { stripTerminal } from '../core/peek';
 import { respawnKeepingViewer } from '../core/restart';
 import { findRowById, type AgentRow } from '../core/rows';
+import { splitRef } from '../core/sandbox';
 import type { ClaudeCli } from '../claude/cli';
+import type { Sandboxes } from '../claude/sandboxes';
+import { resolveCwd } from '../model/cwd';
 import { describe, type Logger } from '../log';
 import type { SessionEntry, SessionRegistry } from '../model/registry';
 import type { Tier2 } from '../model/tier2';
@@ -29,6 +32,7 @@ import { stateLabel } from '../ui/decorations';
 import { offerGitExclude } from './gitExclude';
 import { expectDelete } from './fileOps';
 import type { Dispatcher } from './dispatch';
+import { chooseSandbox, ensureSandbox, type SandboxChoice } from './sandboxChoice';
 
 export class Lifecycle {
   constructor(
@@ -40,14 +44,27 @@ export class Lifecycle {
     private readonly dispatcher: Dispatcher,
     private readonly tier2: Tier2,
     private readonly context: vscode.ExtensionContext,
+    private readonly sandboxes: Sandboxes,
   ) {}
 
+  /** R-652. {@link createFile} for a session that runs in a Docker sandbox. */
+  async createFileInSandbox(folder: vscode.Uri): Promise<vscode.Uri | undefined> {
+    // Any file name in the folder gives the same working directory.
+    const file = vscode.Uri.joinPath(folder, 'new.session');
+    const choice = await chooseSandbox(this.sandboxes, await resolveCwd(file), file);
+    return choice && (await this.createFile(folder, choice));
+  }
+
   /** R-100/R-101. Create the file and open it; the session itself starts when the editor opens. */
-  async createFile(folder: vscode.Uri, suggested?: string): Promise<vscode.Uri | undefined> {
+  async createFile(folder: vscode.Uri, sandbox?: SandboxChoice): Promise<vscode.Uri | undefined> {
     const name = await vscode.window.showInputBox({
-      title: vscode.l10n.t('New session'),
-      prompt: vscode.l10n.t('Name for the session file — it becomes the session name'),
-      value: suggested ?? this.suggestName(folder),
+      title: sandbox ? vscode.l10n.t('New session in sandbox {0}', sandbox.name) : vscode.l10n.t('New session'),
+      prompt: sandbox
+        ? vscode.l10n.t(
+            'Name for the session file. The session stops when VS Code closes; open the file again to continue the conversation.',
+          )
+        : vscode.l10n.t('Name for the session file — it becomes the session name'),
+      value: this.suggestName(folder),
       valueSelection: undefined,
       validateInput: (value) => {
         const trimmed = value.trim().replace(/\.session$/i, '');
@@ -72,9 +89,12 @@ export class Lifecycle {
         vscode.l10n.t('{0} already exists.', vscode.workspace.asRelativePath(uri)),
       );
     }
-    await this.store.create(uri);
+    await this.store.create(uri, { sandbox: sandbox && (await ensureSandbox(this.sandboxes, sandbox)) });
     await this.registry.refresh(uri);
-    await offerGitExclude(this.log, this.context, uri);
+    // Not awaited: it is a question in a notification, and the session must not wait for the answer.
+    offerGitExclude(this.log, this.context, uri).catch((error: unknown) => {
+      this.log.warn(`could not offer to exclude session files from git: ${describe(error)}`);
+    });
 
     if (sanitiseJobName(base) !== base) {
       // The CLI's `--name` charset is narrower than the file system's; say so once, do not rename.
@@ -211,7 +231,7 @@ export class Lifecycle {
    */
   private async stillListed(id: string): Promise<boolean | undefined> {
     try {
-      return findRowById(await this.cli.agents(), id) !== undefined;
+      return findRowById(await this.cli.listingFor([id]), id) !== undefined;
     } catch (error) {
       this.log.warn(`restart ${id}: could not read the listing after a failed respawn: ${describe(error)}`);
       return undefined;
@@ -252,7 +272,7 @@ export class Lifecycle {
    * default is to ask rather than to guess.
    */
   async deleteSession(entry: SessionEntry): Promise<void> {
-    const running = entry.id !== undefined && entry.row !== undefined && entry.derived.state !== 'stopped';
+    const running = entry.id !== undefined && entry.row !== undefined && entry.derived.state !== 'stopped' && entry.sandboxStatus !== 'stopped';
     let stopFirst = false;
 
     if (running) {
@@ -311,6 +331,7 @@ export class Lifecycle {
 
     const candidates = this.registry.candidatesFor(entry);
     const items: (vscode.QuickPickItem & { action: 'bind' | 'new' | 'text'; row?: AgentRow })[] = [];
+    const { sandbox } = splitRef(entry.id);
 
     for (const row of candidates) {
       items.push({
@@ -346,6 +367,14 @@ export class Lifecycle {
       case 'new': {
         const fresh = await this.registry.refresh(entry.uri);
         if (fresh) {
+          if (sandbox !== undefined && !(await this.sandboxes.list()).some((info) => info.name === sandbox)) {
+            // The sandbox went with its sessions, so the new session needs another one.
+            const choice = await chooseSandbox(this.sandboxes, fresh.cwd, fresh.uri);
+            if (!choice) {
+              return;
+            }
+            fresh.sandbox = await ensureSandbox(this.sandboxes, choice);
+          }
           await withProgress(vscode.l10n.t('Starting a new session for {0}…', entry.label), (token) =>
             this.dispatcher.redispatch(fresh, token),
           );
@@ -364,7 +393,7 @@ export class Lifecycle {
     if (entry.row?.sessionId) {
       return entry.row.sessionId;
     }
-    if (!entry.id) {
+    if (!entry.id || entry.sandbox !== undefined) {
       return undefined;
     }
     const state = await this.tier2.jobState(entry.id);

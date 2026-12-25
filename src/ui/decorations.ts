@@ -174,6 +174,8 @@ export function stateLabel(state: DerivedState): string {
       return vscode.l10n.t('failed');
     case 'stopped':
       return vscode.l10n.t('stopped');
+    case 'sandbox-stopped':
+      return vscode.l10n.t('sandbox stopped, open to resume');
     case 'dangling':
       return vscode.l10n.t('job not found');
     case 'unbound':

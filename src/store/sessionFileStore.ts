@@ -15,7 +15,7 @@
 import * as vscode from 'vscode';
 
 import { SessionError } from '../errors';
-import { isCanonicalId } from '../core/ids';
+import { isCanonicalRef } from '../core/sandbox';
 import {
   newSessionFileContent,
   parseSessionBytes,
@@ -54,14 +54,17 @@ export class SessionFileStore {
     }
   }
 
-  /** Create a new file. An unbound file is genuinely empty — no template, no comment (R-201). */
-  async create(uri: vscode.Uri, id?: string): Promise<void> {
+  /**
+   * Create a new file. An unbound file is genuinely empty — no template, no comment (R-201) — unless its
+   * session is to start in a sandbox, which is then all it says (R-651).
+   */
+  async create(uri: vscode.Uri, options: { sandbox?: string } = {}): Promise<void> {
     if (await this.exists(uri)) {
       throw new SessionError('FILE_CONFLICT', `${vscode.workspace.asRelativePath(uri)} already exists.`);
     }
-    const content = newSessionFileContent(id);
+    const content = newSessionFileContent(options.sandbox && `${options.sandbox}/`);
     await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(content));
-    this.log.info(`created ${uri.fsPath}${id ? ` bound to ${id}` : ' (unbound)'}`);
+    this.log.info(`created ${uri.fsPath}${options.sandbox ? ` for sandbox ${options.sandbox}` : ''} (unbound)`);
   }
 
   /**
@@ -69,8 +72,8 @@ export class SessionFileStore {
    * makes a duplicated dispatch harmless (R-113).
    */
   async bind(uri: vscode.Uri, id: string): Promise<void> {
-    if (!isCanonicalId(id)) {
-      // Writing is strict (R-201): only the canonical 8-hex form is ever produced.
+    if (!isCanonicalRef(id)) {
+      // Writing is strict (R-201): only 8 hex characters, after `<sandbox>/` when in one.
       throw new SessionError('DISPATCH_FAILED', `Refusing to write a non-canonical job id: ${id}`);
     }
 

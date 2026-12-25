@@ -15,7 +15,7 @@ comes from the CLI. Everything after the first line break is yours and is never 
 Notes, a checklist, whatever — the extension preserves this byte for byte.
 ```
 
-Status: **M1 (v0.2.0, internal).** Developed and verified on Windows 11 with VS Code 1.133 and
+Status: **M1 (v0.2.2, internal).** Developed and verified on Windows 11 with VS Code 1.133 and
 `claude` from `~/.local/bin`. No runtime dependencies, no daemon of its own, no native modules.
 
 ## Running it locally (F5)
@@ -93,6 +93,7 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | | |
 | --- | --- |
 | Create a session in a folder, or beside a file | `Session: New Session in Folder…` |
+| Create a session in a Docker sandbox | `Session: New Session in Docker Sandbox…`, see below |
 | Open / re-attach, one client per job | click the file, or `Session: Open Session` |
 | Close the tab without stopping the job | just close it — this is the whole point |
 | Detach explicitly (graceful, `^Z`) | `Session: Detach` from the terminal tab's context menu |
@@ -116,11 +117,31 @@ Not in M1 (M2 and later): the sessions tree view, sending a first prompt from th
 fixes a terminal's icon and colour at creation and offers no way to change them, which is why the
 status bar item exists.
 
+## Sessions in a Docker sandbox
+
+Right-click a folder or a file and choose **New Session in Docker Sandbox…** instead of **New Session in
+Folder…**. Claude Code then runs in a [Docker sandbox](https://docs.docker.com/ai/sandboxes/) and sees only
+the folders shared with it. You pick a sandbox that already shares the folder, or a new one is created for
+the workspace folder. It needs `sbx` installed and signed in.
+
+**The session stops when VS Code closes.** Docker stops a sandbox 30 seconds after its last user is gone.
+Closing a tab is fine: the extension keeps the sandbox running while a session in it is working. After a
+stop, open the file again: the sandbox starts and the conversation continues, but a turn that was
+interrupted has to be asked for again.
+
+- The file's first line is `<sandbox>/<job id>`.
+- Docker's sandbox image lets Claude act without asking for permission, unless you set
+  `sessionFiles.defaults.permissionMode`.
+- Changes to the shared folder are changes to your files.
+- The extension never deletes a sandbox. `sbx ls` and `sbx rm <name>` do, and deleting one deletes the
+  conversations in it.
+
 ## Settings worth knowing
 
 | Setting | Default | |
 | --- | --- | --- |
 | `sessionFiles.executablePath` | *(auto)* | Set this if `claude` is not on `PATH`. An explicit path is never second-guessed. |
+| `sessionFiles.sandboxExecutablePath` | *(auto)* | The same for `sbx`, the Docker Sandboxes command line. |
 | `sessionFiles.cwdStrategy` | `fileFolder` | Where the job runs: the file's folder, the workspace root, or the enclosing git root. |
 | `sessionFiles.openAction` | `createAndAttach` | `peek` shows the command and waits for you to confirm instead of dispatching. |
 | `sessionFiles.defaults` | all null | `model`, `effort`, `permissionMode`, `agent`, `addDirs` for new sessions. |
@@ -132,7 +153,7 @@ status bar item exists.
 | `sessionFiles.poll.activeIntervalMs` | `4000` | One `claude agents --json --all` per tick, never one per session. Clamped to ≥ 2000 ms. |
 | `sessionFiles.logLevel` | `info` | `debug` adds captured stdout/stderr for every invocation. |
 
-Polling stops entirely when the window loses focus, and never starts if no `.session` file in the
+Polling stops entirely when the window loses focus (except while it keeps a Docker sandbox running), and never starts if no `.session` file in the
 workspace is bound to a job.
 
 ## Tests
@@ -171,6 +192,10 @@ claude                                                  # accept the trust promp
 Use the path exactly as printed. `%TEMP%` can be an 8.3 short path (`C:\Users\FIRSTN~1\…`), while the
 runner always uses the full one. To use another parent, set `SESSION_FILES_IT_ROOT` to a folder Claude
 Code already trusts that is not inside a git repository with an untrusted root.
+
+The `sandbox` suite creates a Docker sandbox and removes it. It is skipped where `sbx` does not work, and
+takes about two minutes, mostly waiting. To run it beside the others, start two runs, one with
+`SESSION_FILES_IT_ONLY=sandbox` and one with `SESSION_FILES_IT_EXCEPT=sandbox`.
 
 The suite also checks the CLI's side of [issue #1](https://github.com/dvsmir/SessionAsFiles/issues/1).
 A fresh `git init` folder must be refused with a message the extension recognises, so a reworded

@@ -6,6 +6,25 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.2.2] — 2026-12-25
+
+### Added
+
+- **New Session in Docker Sandbox…** (#5), beside **New Session in Folder…** in the Explorer menu. Claude
+  Code runs in a Docker sandbox that sees only the folders shared with it. Use a sandbox that already
+  shares the folder, or let the extension create one for the workspace. Opening, detaching, restarting,
+  stopping, badges and notifications work as for other sessions.
+
+  **A sandboxed session stops when VS Code closes**, because Docker stops a sandbox that nobody uses.
+  Opening the file again continues the conversation. While VS Code is open, closing the tab does not stop
+  the work. Needs Docker Sandboxes (`sbx`), found automatically or through
+  `sessionFiles.sandboxExecutablePath`.
+
+### Fixed
+
+- The first session created in a git repository did not open until the question about
+  `.git/info/exclude` was answered.
+
 ## [0.2.1] — 2026-12-25
 
 ### Added

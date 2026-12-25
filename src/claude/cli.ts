@@ -1,6 +1,9 @@
 /**
- * The only place a process is created for Claude Code. Everything here is argv-only against a native
- * executable with `shell: false` (R-610) — see resolve.ts for why that is not negotiable on Windows.
+ * Every call to Claude Code. Everything here is argv-only against a native executable with
+ * `shell: false` (R-610) — see resolve.ts for why that is not negotiable on Windows.
+ *
+ * A session is named by its reference (core/sandbox). For `<sandbox>/<id>` the same command runs in that
+ * Docker sandbox, through `sandboxes.ts`; callers never have to tell the two apart.
  *
  * Two measured facts shape the API:
  *  - `agents --json --all` costs ~430 ms of which ~693 ms is process startup, so there is exactly one
@@ -11,8 +14,6 @@
  *    S-10). The exception is a check that runs in the foreground before the hand-off — Claude Code's
  *    folder trust exits 1 — so a non-zero exit is a definite failure and a zero one proves nothing.
  */
-
-import { spawn } from 'child_process';
 
 import { SessionError } from '../errors';
 import {
@@ -29,16 +30,11 @@ import {
   type DispatchDefaults,
 } from '../core/argv';
 import { parseAgentRows, type AgentRow } from '../core/rows';
+import { splitRef } from '../core/sandbox';
 import { describe, type Logger } from '../log';
 import { invalidateResolveCache, resolveClaude, type ResolvedCli } from './resolve';
-
-export type RunResult = {
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: string;
-  stderr: string;
-  durationMs: number;
-};
+import type { Sandboxes } from './sandboxes';
+import { runProcess, type RunResult } from './spawn';
 
 export type Capabilities = {
   version: string;
@@ -59,6 +55,9 @@ export type DispatchOutcome = {
   result: RunResult;
 };
 
+/** Where a new session goes when not on the host: the sandbox, and the folder's path inside it. */
+export type SandboxTarget = { name: string; cwd: string };
+
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 export class ClaudeCli {
@@ -71,12 +70,14 @@ export class ClaudeCli {
       executablePath(): string | undefined;
       terminalEnv(): Record<string, string | null>;
     },
+    private readonly sandboxes: Sandboxes,
   ) {}
 
   /** Called when settings change: the next call re-resolves from scratch. */
   reset(): void {
     this.resolvedPromise = undefined;
     this.capabilities = undefined;
+    this.sandboxes.reset();
     invalidateResolveCache();
   }
 
@@ -143,11 +144,18 @@ export class ClaudeCli {
   }
 
   /** Everything the attach terminal needs; the terminal itself is created by AttachmentManager. */
-  async attachCommand(jobId: string): Promise<{ executable: string; args: string[] }> {
+  async attachCommand(ref: string): Promise<{ executable: string; args: string[] }> {
+    const { sandbox, jobId } = splitRef(ref);
+    if (sandbox !== undefined) {
+      // Checked first: a terminal would only flash the error and close.
+      await this.sandboxes.require(sandbox);
+      return await this.sandboxes.command(sandbox, ['claude', ...buildAttachArgs(jobId)], { tty: true });
+    }
     const cli = await this.resolved();
     return { executable: cli.executable, args: [...cli.prefixArgs, ...buildAttachArgs(jobId)] };
   }
 
+  /** The sessions on the host. Those in sandboxes come from {@link Sandboxes}. */
   async agents(options: { timeoutMs?: number } = {}): Promise<AgentRow[]> {
     const result = await this.run(buildAgentsArgs(), { timeoutMs: options.timeoutMs ?? 20_000 });
     if (result.code !== 0) {
@@ -161,48 +169,74 @@ export class ClaudeCli {
   }
 
   /**
+   * A fresh listing that covers these sessions, wherever they are. A stopped sandbox is not started for
+   * it: nothing runs in there, so its sessions are absent.
+   */
+  async listingFor(refs: readonly string[]): Promise<AgentRow[]> {
+    const places = new Set(refs.map((ref) => splitRef(ref).sandbox));
+    const names = [...places].filter((name) => name !== undefined);
+    const infos = names.length > 0 ? await this.sandboxes.list() : [];
+    const listings = await Promise.all([
+      places.has(undefined) ? this.agents() : [],
+      ...infos.filter((info) => info.running && names.includes(info.name)).map((info) => this.sandboxes.rows(info)),
+    ]);
+    return listings.flat();
+  }
+
+  /**
    * Create a background job. Returns the pre-spawn timestamp because identity is *discovered*: `--bg`
    * ignores `--session-id`, so the caller resolves the new row by (kind, cwd, name, startedAt) after
    * this returns (R-222).
    */
-  async dispatch(name: string, cwd: string, defaults: DispatchDefaults): Promise<DispatchOutcome> {
-    const cli = await this.resolved();
-    const args = [...cli.prefixArgs, ...buildDispatchArgs(name, defaults)];
+  async dispatch(
+    name: string,
+    cwd: string,
+    defaults: DispatchDefaults,
+    sandbox?: SandboxTarget,
+  ): Promise<DispatchOutcome> {
+    const args = buildDispatchArgs(name, defaults);
+    const commandLine = await this.dispatchCommandLine(name, defaults, sandbox);
     const dispatchTime = Date.now();
-    const result = await this.run(args, { cwd, timeoutMs: 60_000, alreadyPrefixed: true });
-    return {
-      dispatchTime,
-      name,
-      cwd,
-      commandLine: renderCommand(cli.found, buildDispatchArgs(name, defaults)),
-      result,
-    };
+    const result = sandbox
+      ? await this.sandboxes.claude(sandbox.name, args, { cwd: sandbox.cwd })
+      : await this.run(args, { cwd, timeoutMs: 60_000 });
+    return { dispatchTime, name, cwd, commandLine, result };
   }
 
   /**
    * The command line {@link dispatch} will run for these inputs, rendered the same way — so the
    * placeholder previews the real name and flags, not a template (R-118).
    */
-  async dispatchCommandLine(name: string, defaults: DispatchDefaults): Promise<string> {
-    const cli = await this.resolved();
-    return renderCommand(cli.found, buildDispatchArgs(name, defaults));
+  async dispatchCommandLine(name: string, defaults: DispatchDefaults, sandbox?: SandboxTarget): Promise<string> {
+    const args = buildDispatchArgs(name, defaults);
+    if (sandbox) {
+      const command = await this.sandboxes.command(sandbox.name, ['claude', ...args], { cwd: sandbox.cwd });
+      return renderCommand(command.executable, command.args);
+    }
+    return renderCommand((await this.resolved()).found, args);
   }
 
-  stop(jobId: string): Promise<RunResult> {
-    return this.run(buildStopArgs(jobId));
+  stop(ref: string): Promise<RunResult> {
+    return this.onJob(ref, buildStopArgs);
   }
 
-  remove(jobId: string): Promise<RunResult> {
-    return this.run(buildRemoveArgs(jobId));
+  remove(ref: string): Promise<RunResult> {
+    return this.onJob(ref, buildRemoveArgs);
   }
 
-  respawn(jobId: string): Promise<RunResult> {
-    return this.run(buildRespawnArgs(jobId));
+  respawn(ref: string): Promise<RunResult> {
+    return this.onJob(ref, buildRespawnArgs);
   }
 
   /** ~800 ms per call — a user-initiated peek only, never a polling source (R-402). */
-  logs(jobId: string): Promise<RunResult> {
-    return this.run(buildLogsArgs(jobId), { timeoutMs: 20_000 });
+  logs(ref: string): Promise<RunResult> {
+    return this.onJob(ref, buildLogsArgs, 20_000);
+  }
+
+  private onJob(ref: string, build: (jobId: string) => string[], timeoutMs = DEFAULT_TIMEOUT_MS): Promise<RunResult> {
+    const { sandbox, jobId } = splitRef(ref);
+    const args = build(jobId);
+    return sandbox === undefined ? this.run(args, { timeoutMs }) : this.sandboxes.claude(sandbox, args, { timeoutMs });
   }
 
   daemonStatus(): Promise<RunResult> {
@@ -213,77 +247,18 @@ export class ClaudeCli {
     return this.run(buildDoctorArgs(), { timeoutMs: 60_000 });
   }
 
-  /** The single spawn point. `shell` is never set; `args` is never a string. */
+  /** Every call on the host. `args` is never a string. */
   async run(
     args: readonly string[],
-    options: { cwd?: string; timeoutMs?: number; alreadyPrefixed?: boolean } = {},
+    options: { cwd?: string; timeoutMs?: number } = {},
   ): Promise<RunResult> {
     const cli = await this.resolved();
-    const argv = options.alreadyPrefixed ? [...args] : [...cli.prefixArgs, ...args];
+    const argv = [...cli.prefixArgs, ...args];
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const started = Date.now();
-
-    return await new Promise<RunResult>((resolve, reject) => {
-      const child = spawn(cli.executable, argv, {
-        cwd: options.cwd,
-        shell: false,
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-
-      let stdout = '';
-      let stderr = '';
-      let settled = false;
-      child.stdout?.setEncoding('utf8');
-      child.stderr?.setEncoding('utf8');
-      child.stdout?.on('data', (chunk: string) => {
-        stdout += chunk;
-      });
-      child.stderr?.on('data', (chunk: string) => {
-        stderr += chunk;
-      });
-
-      const timer = setTimeout(() => {
-        if (!settled) {
-          child.kill();
-        }
-      }, timeoutMs);
-
-      child.on('error', (error) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        clearTimeout(timer);
-        this.log.error(`spawn failed: ${cli.executable}`, error);
-        reject(
-          new SessionError(
-            'CLI_NOT_FOUND',
-            'Could not run the Claude Code executable.',
-            `${cli.executable} ${argv.join(' ')}\n${describe(error)}`,
-          ),
-        );
-      });
-
-      child.on('close', (code, signal) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        clearTimeout(timer);
-        const result: RunResult = { code, signal, stdout, stderr, durationMs: Date.now() - started };
-        this.log.invocation({
-          executable: cli.executable,
-          args: argv,
-          cwd: options.cwd,
-          code,
-          signal,
-          durationMs: result.durationMs,
-          stdout,
-          stderr,
-        });
-        resolve(result);
-      });
-    });
+    try {
+      return await runProcess(this.log, cli.executable, argv, { cwd: options.cwd, timeoutMs });
+    } catch (error) {
+      throw new SessionError('CLI_NOT_FOUND', 'Could not run the Claude Code executable.', describe(error));
+    }
   }
 }

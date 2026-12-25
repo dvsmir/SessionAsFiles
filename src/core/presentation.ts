@@ -109,12 +109,21 @@ const TABLE: Record<DerivedState, Presentation> = {
     // The user stopped it themselves; telling them about it is not news.
     attention: 'none',
   },
+  'sandbox-stopped': {
+    badge: '–',
+    color: 'disabledForeground',
+    icon: 'debug-pause',
+    label: 'sandbox stopped',
+    priority: 7,
+    // Expected whenever VS Code was closed (R-656).
+    attention: 'none',
+  },
   unknown: {
     badge: '?',
     color: 'descriptionForeground',
     icon: 'question',
     label: 'unrecognised state',
-    priority: 7,
+    priority: 8,
     attention: 'none',
   },
   dangling: {
@@ -122,13 +131,13 @@ const TABLE: Record<DerivedState, Presentation> = {
     color: 'descriptionForeground',
     icon: 'question',
     label: 'job not found',
-    priority: 8,
+    priority: 9,
     attention: 'none',
   },
   unbound: {
     icon: 'circle-large-outline',
     label: 'not started',
-    priority: 9,
+    priority: 10,
     attention: 'none',
   },
 };

@@ -10,9 +10,17 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 
-import { derive, type Derived, type Facts } from '../core/derive';
+import {
+  awaitsFirstPrompt,
+  derive,
+  deriveSandboxed,
+  type Derived,
+  type Facts,
+  type SandboxStatus,
+} from '../core/derive';
 import { findRowById, isPathInside, samePath, type AgentRow } from '../core/rows';
 import { displayNameFromFile } from '../core/names';
+import { splitRef } from '../core/sandbox';
 import type { ParsedSessionFile } from '../core/sessionFile';
 import type { Logger } from '../log';
 import type { SessionFileStore } from '../store/sessionFileStore';
@@ -25,8 +33,12 @@ export type SessionEntry = {
   /** File name without `.session` — the authoritative display name everywhere (R-112). */
   label: string;
   parsed: ParsedSessionFile;
-  /** Bound job id, canonical or short form as found in the file. */
+  /** Bound session: a job id, canonical or short form as found in the file, after `<sandbox>/` if in one. */
   id?: string;
+  /** The Docker sandbox the session is in, or will start in. Undefined for the host (R-650). */
+  sandbox?: string;
+  /** What the last poll said about that sandbox. */
+  sandboxStatus?: SandboxStatus;
   row?: AgentRow;
   derived: Derived;
   facts: Facts;
@@ -44,6 +56,13 @@ export type SessionEntry = {
   problem?: string;
 };
 
+/** One poll's findings. `host` is absent when the host listing failed: its rows then stay as they were. */
+export type Listing = {
+  host?: AgentRow[];
+  sandboxed: AgentRow[];
+  sandboxes: ReadonlyMap<string, SandboxStatus>;
+};
+
 export type RegistryStatus = {
   /** Last successful listing, epoch ms. Undefined before the first poll. */
   lastPollAt?: number;
@@ -56,7 +75,9 @@ const EXCLUDE = '**/{node_modules,.git,out,dist}/**';
 
 export class SessionRegistry implements vscode.Disposable {
   private readonly entriesByKey = new Map<string, SessionEntry>();
+  private hostRows: AgentRow[] = [];
   private rows: AgentRow[] = [];
+  private sandboxes: ReadonlyMap<string, SandboxStatus> = new Map();
   private readonly reportedDuplicates = new Set<string>();
   private readonly changed = new vscode.EventEmitter<vscode.Uri[]>();
   private readonly disposables: vscode.Disposable[] = [];
@@ -130,6 +151,8 @@ export class SessionRegistry implements vscode.Disposable {
       label: displayNameFromFile(path.basename(uri.fsPath)),
       parsed,
       id: parsed.kind === 'bound' ? parsed.id : undefined,
+      sandbox:
+        parsed.kind === 'bound' ? splitRef(parsed.id).sandbox : parsed.kind === 'unbound' ? parsed.sandbox : undefined,
       row: undefined,
       derived: { state: 'unbound', parked: false, tier1Evidence: false },
       facts: existing?.facts ?? { hasTranscript: false, everPrompted: false },
@@ -158,9 +181,13 @@ export class SessionRegistry implements vscode.Disposable {
   }
 
   /** New listing from the poller. The only place `rows` changes. */
-  async applyRows(rows: AgentRow[], at = Date.now()): Promise<void> {
-    this.rows = rows;
-    this.status = { lastPollAt: at };
+  async applyListing(listing: Listing, at = Date.now()): Promise<void> {
+    if (listing.host) {
+      this.hostRows = listing.host;
+      this.status = { lastPollAt: at };
+    }
+    this.rows = [...this.hostRows, ...listing.sandboxed];
+    this.sandboxes = listing.sandboxes;
     const touched: vscode.Uri[] = [];
     for (const entry of this.entriesByKey.values()) {
       const before = signature(entry);
@@ -201,10 +228,8 @@ export class SessionRegistry implements vscode.Disposable {
 
   private recompute(entry: SessionEntry): void {
     entry.row = entry.id ? findRowById(this.rows, entry.id) : undefined;
-    entry.derived =
-      entry.parsed.kind === 'unparseable'
-        ? { state: 'unknown', parked: false, tier1Evidence: false }
-        : derive(entry.row, entry.facts, Boolean(entry.id));
+    entry.sandboxStatus = entry.sandbox === undefined ? undefined : this.sandboxes.get(entry.sandbox);
+    this.recomputeQuietly(entry);
 
     if (entry.derived.tier1Evidence) {
       // R-305 left this case undetermined for want of a real observation; record the first one.
@@ -217,6 +242,15 @@ export class SessionRegistry implements vscode.Disposable {
   /** Tier 2 enrichment, bounded: only for rows that can actually change because of it. */
   private async enrich(entry: SessionEntry): Promise<void> {
     if (!entry.id || !entry.row) {
+      return;
+    }
+    if (entry.sandbox !== undefined) {
+      // Its files are not on this machine; the row brought what they say. The CLI's own words are the
+      // only sign of a session that was never prompted.
+      const { state, needs, detail } = entry.row;
+      entry.facts = { ...entry.facts, needs, hasTranscript: !awaitsFirstPrompt(needs) };
+      entry.detail = state === 'blocked' ? detail : undefined;
+      this.recomputeQuietly(entry);
       return;
     }
     const cwd = entry.row.cwd ?? entry.cwd;
@@ -237,10 +271,13 @@ export class SessionRegistry implements vscode.Disposable {
   }
 
   private recomputeQuietly(entry: SessionEntry): void {
-    entry.derived =
-      entry.parsed.kind === 'unparseable'
-        ? { state: 'unknown', parked: false, tier1Evidence: false }
-        : derive(entry.row, entry.facts, Boolean(entry.id));
+    if (entry.parsed.kind === 'unparseable') {
+      entry.derived = { state: 'unknown', parked: false, tier1Evidence: false };
+    } else if (entry.sandbox !== undefined && entry.id) {
+      entry.derived = deriveSandboxed(entry.row, entry.facts, entry.sandboxStatus);
+    } else {
+      entry.derived = derive(entry.row, entry.facts, Boolean(entry.id));
+    }
   }
 
   /** R-163. Two files bound to one job is legal and confusing; say so once, do not "fix" it. */
@@ -299,7 +336,10 @@ export class SessionRegistry implements vscode.Disposable {
 
   /** Rows in the same cwd with the same name — used by dangling recovery to offer a rebind (R-151). */
   candidatesFor(entry: SessionEntry): AgentRow[] {
-    return this.rows.filter((row) => samePath(row.cwd, entry.cwd) && row.name === entry.label);
+    return this.rows.filter(
+      (row) =>
+        splitRef(row.id).sandbox === entry.sandbox && samePath(row.cwd, entry.cwd) && row.name === entry.label,
+    );
   }
 
   private fire(uris: vscode.Uri[]): void {

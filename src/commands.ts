@@ -15,6 +15,7 @@ import { config } from './config';
 import { SessionError } from './errors';
 import type { Logger } from './log';
 import type { ClaudeCli } from './claude/cli';
+import type { Sandboxes } from './claude/sandboxes';
 import type { SessionEntry, SessionRegistry } from './model/registry';
 import type { AttachmentManager } from './attach/attachmentManager';
 import type { Dispatcher } from './flows/dispatch';
@@ -37,6 +38,7 @@ export type CommandDeps = {
   dispatcher: Dispatcher;
   lifecycle: Lifecycle;
   poller: StatusPoller;
+  sandboxes: Sandboxes;
   context: vscode.ExtensionContext;
 };
 
@@ -90,6 +92,14 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
       const folder = uri ? vscode.Uri.joinPath(uri, '..') : await folderFrom(undefined);
       if (folder) {
         await lifecycle.createFile(folder);
+      }
+    }),
+
+    // The other kind of session (R-652). One command for a folder and for a file: `folderFrom` knows both.
+    register('sessionFiles.newInSandbox', async (arg) => {
+      const folder = await folderFrom(arg);
+      if (folder) {
+        await lifecycle.createFileInSandbox(folder);
       }
     }),
 
@@ -400,7 +410,7 @@ async function pickAttachment(attachments: AttachmentManager, placeHolder: strin
 }
 
 async function buildDoctorReport(deps: CommandDeps): Promise<string> {
-  const { cli, registry, attachments } = deps;
+  const { cli, registry, attachments, sandboxes } = deps;
   const lines: string[] = ['# Session Files — diagnostics', ''];
 
   lines.push(`- VS Code: ${vscode.version}`);
@@ -417,6 +427,18 @@ async function buildDoctorReport(deps: CommandDeps): Promise<string> {
     lines.push(`- \`agents --json\`: ${capabilities.agentsJson ? 'available' : 'unavailable'}`);
   } catch (error) {
     lines.push(`- **Not usable**: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  lines.push('');
+
+  lines.push('## Docker Sandboxes');
+  try {
+    lines.push(`- Found: \`${await sandboxes.resolved()}\``);
+    for (const info of await sandboxes.list()) {
+      const held = sandboxes.held().has(info.name) ? ' · kept running by this window' : '';
+      lines.push(`- \`${info.name}\` (${info.agent}) · ${info.running ? 'running' : 'stopped'}${held}`);
+    }
+  } catch (error) {
+    lines.push(`- Not available: ${error instanceof Error ? error.message : String(error)}`);
   }
   lines.push('');
 

@@ -438,6 +438,7 @@ run 2026-09-14 during M1, when the renderer question arrived.
 | S-10 | What is the real `agents --json` row shape? | ✅ **Resolved** — four recorded facts were wrong; see §5 | R-202, R-203, R-222, R-302…R-305 · §5 |
 | S-11 | Can a dispatched session get `tui: fullscreen` **without** touching the user’s settings file? | ✅ **Resolved** — `--bg --settings '{"tui":"fullscreen"}'` is accepted, reaches `launch.args`, and is recorded in `respawnFlags` so Restart preserves it; nothing in the CLI's renderer resolution order suppresses fullscreen for a background worker. ⚠️ The *visual* confirmation is manual — `claude logs` returns a normalised snapshot, so no headless probe can tell the renderers apart | R-125, R-125a, R-620a · §3 |
 | S-12 | What does a lost attach terminal look like after a restart, and can it be recognised? | ✅ **Resolved** — a renamed default shell, recognisable only by tab position | R-134, R-134c, R-134d · §6.1 (V-10, V-11) |
+| S-13 | Can a Docker sandbox host background sessions? | ⚠️ **Partly** — all commands work, but the sandbox stops 30 s after its last client. Conversations survive that; a running turn does not | Spec R-650…R-659 |
 
 Two questions remain open **by observation, not by omission**, and are marked ⚠️ UNDETERMINED at every
 point they touch: the `claude logs` retention window (§7) and the predicate gating which completed rows

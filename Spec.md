@@ -206,7 +206,8 @@ either derivable or not worth persisting:
   UUID, an `id: <value>` prefix, and any surrounding whitespace. The **first line** is always written as
   the canonical bare 8-hex short id — a UUID or `id:` form is normalised to it once resolved — and
   everything below that line is left untouched (R-220). A file the extension creates from scratch is
-  exactly the id plus one newline.
+  exactly the id plus one newline. For a session in a Docker sandbox the id follows the sandbox's name
+  (R-651).
 - R-202 The conversation UUID **MUST NOT** be stored — and it needs no recovery machinery, because
   **`claude agents --json` carries `sessionId` (the full conversation UUID) on every background row** ✅
   (S-10). It is read straight from the row.
@@ -335,7 +336,7 @@ open file
   binding.
 - R-115 `Sessions: New Session in Folder…` (Explorer folder context menu + palette) prompts for a
   name, creates `<folder>/<name>.session`, then performs R-101. An existing name offers Open existing
-  / Choose another.
+  / Choose another. `New Session in Docker Sandbox…` is the second action beside it (R-652).
 
 ### 5.3 Working directory
 
@@ -868,6 +869,7 @@ Every failure has a code, a message, a primary action, and defined degraded beha
 | --- | --- | --- |
 | `sessionFiles.newInFolder` | New Session in Folder… | Explorer folder context, palette |
 | `sessionFiles.newSibling` | New Session Next to This File | Explorer file context |
+| `sessionFiles.newInSandbox` | New Session in Docker Sandbox… | Explorer folder and file context, palette (R-652) |
 | `sessionFiles.open` | Open Session | Tree row, palette |
 | `sessionFiles.detach` | Detach (leave running) | Tab context, palette (when attached) |
 | `sessionFiles.peekLogs` | Peek Session Output | Tree row, tab context |
@@ -901,6 +903,7 @@ All under `sessionFiles.*`, each with a `markdownDescription`, explicit default 
 ```jsonc
 {
   "sessionFiles.executablePath": "",              // "" = auto-detect (§9.2)
+  "sessionFiles.sandboxExecutablePath": "",      // "" = auto-detect `sbx` (R-658)
   "sessionFiles.cwdStrategy": "fileFolder",       // fileFolder | workspaceRoot | gitRoot
   "sessionFiles.allowOutsideWorkspace": false,
   "sessionFiles.openAction": "createAndAttach",   // createAndAttach | peek
@@ -987,7 +990,8 @@ had to cover for the earlier field-bearing format is simply gone (§4.2); what r
   at an arbitrary binary.
 - R-613 The **only** value ever taken from a file is the id, and it **MUST** match `/^[0-9a-f]{6,8}$/`
   (or a full UUID reduced to it) before it can reach an argv array. Anything else is a parse failure
-  (R-212), never an argument.
+  (R-212), never an argument. The one addition is the sandbox name of R-651, which **MUST** match the
+  names `sbx` accepts: letters, digits, hyphens and periods, starting and ending with a letter or digit.
 
 ### 8.3 What a file can and cannot influence
 
@@ -1028,6 +1032,35 @@ had to cover for the earlier field-bearing format is simply gone (§4.2); what r
   extension neither copies nor manages them.
 - R-643 Telemetry: **none in v1.** If added later: opt-in, respects `telemetry.telemetryLevel`, and
   carries only command counts and error codes — never paths or prompts.
+
+### 8.6 Sessions in a Docker sandbox
+
+Added for #5; measurements in `.spikes/S-13.md`. `sbx` stops a sandbox 30 s after its last client
+disconnects, whatever runs in it. **Accepted limit: a sandboxed session does not outlive VS Code.** R-130
+holds for it only while VS Code is open.
+
+- R-650 A session runs on the host or in a Docker sandbox. Every command works on both, and nothing about
+  sessions on the host changes.
+- R-651 The first line of a sandboxed session's file is `<sandbox>/<job id>`, or `<sandbox>/` before the
+  session has started. That string is the session's identity everywhere: rows, attachments, locks.
+- R-652 `New Session in Docker Sandbox…` offers the `claude` sandboxes that share the folder, and a new
+  one that shares the workspace folder. Without a suitable one it creates one without asking. Nothing is
+  created until the file has a name. Opening a file **MUST NOT** create a sandbox.
+- R-653 The user **MUST** be told, when naming the session, that it stops when VS Code closes.
+- R-654 The working directory is the same as on the host (R-116), by its path in the sandbox. A folder
+  that is not shared is an error. A new job is found by comparing the listing before and after, because
+  the sandbox has a clock of its own (R-222).
+- R-655 While a session in a sandbox is working or attached, the window **MUST** keep the sandbox running
+  with one idle `sbx exec` client, whose input is a pipe from the extension host, so it ends with VS Code.
+  Otherwise the sandbox is left to stop. While one is held, polling goes on in an unfocused window at the
+  idle interval.
+- R-656 A session whose turn ended with its sandbox shows as *sandbox stopped*, not as failed or missing,
+  and announces nothing. A question or an ending that came before stays visible. Opening the file starts
+  the sandbox and continues the conversation.
+- R-657 Reading status **MUST NOT** start a stopped sandbox, nor keep a quiet one running.
+- R-658 `sbx` is found by `sessionFiles.sandboxExecutablePath` (`scope: "machine"`, as in R-612), then
+  `PATH`, then its known install locations.
+- R-659 The extension never deletes a sandbox.
 
 ---
 

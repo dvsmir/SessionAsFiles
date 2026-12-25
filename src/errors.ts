@@ -28,6 +28,10 @@ export type ErrorCode =
   | 'FILE_UNPARSEABLE'
   | 'ELEVATED_DEFAULTS'
   | 'CWD_INVALID'
+  /** `sbx` is not installed, not signed in, or refused. */
+  | 'SANDBOX_UNAVAILABLE'
+  /** The sandbox a file names was deleted, and its sessions with it. */
+  | 'SANDBOX_MISSING'
   | 'CANCELLED';
 
 /** What a failure surface needs beyond the sentence: the editor placeholder shows these, a notification does not. */

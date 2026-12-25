@@ -2,7 +2,7 @@
   "name": "session-files",
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "license": "MIT",
   "publisher": "session-files",
   "private": true,
@@ -54,6 +54,11 @@
       {
         "command": "sessionFiles.newSibling",
         "title": "%cmd.newSibling%",
+        "category": "%category%"
+      },
+      {
+        "command": "sessionFiles.newInSandbox",
+        "title": "%cmd.newInSandbox%",
         "category": "%category%"
       },
       {
@@ -150,6 +155,11 @@
           "group": "2_workspace@51"
         },
         {
+          "command": "sessionFiles.newInSandbox",
+          "when": "resourceExtname != .session && !sessionFiles.untrusted",
+          "group": "2_workspace@52"
+        },
+        {
           "command": "sessionFiles.editFile",
           "when": "resourceExtname == .session",
           "group": "navigation@50"
@@ -191,6 +201,10 @@
         },
         {
           "command": "sessionFiles.newInFolder",
+          "when": "!sessionFiles.untrusted"
+        },
+        {
+          "command": "sessionFiles.newInSandbox",
           "when": "!sessionFiles.untrusted"
         },
         {
@@ -239,6 +253,12 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "%config.executablePath%"
+        },
+        "sessionFiles.sandboxExecutablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%config.sandboxExecutablePath%"
         },
         "sessionFiles.cwdStrategy": {
           "type": "string",

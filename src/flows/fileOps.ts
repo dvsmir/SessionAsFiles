@@ -255,16 +255,16 @@ export class FileOperations implements vscode.Disposable {
     // One listing for the whole batch — a deleted folder can take a dozen sessions with it — and a
     // *fresh* one: the last poll may be minutes old, or may never have happened (polling pauses with
     // the window unfocused), and "no row, so nothing to stop" would then be a guess dressed as a fact.
-    const rows = pending.length > 0 ? await this.freshRows() : undefined;
+    const rows = pending.length > 0 ? await this.freshRows(pending.map(({ session }) => session.id)) : undefined;
     for (const { session, policy } of pending) {
       await this.decideStop(session, policy, rows);
     }
     this.poller.trigger('file-deleted');
   }
 
-  private async freshRows(): Promise<readonly AgentRow[] | undefined> {
+  private async freshRows(ids: readonly string[]): Promise<readonly AgentRow[] | undefined> {
     try {
-      return await this.cli.agents();
+      return await this.cli.listingFor(ids);
     } catch (error) {
       this.log.warn(`could not list sessions after a delete: ${describe(error)}`);
       return undefined;

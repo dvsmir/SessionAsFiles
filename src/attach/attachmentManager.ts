@@ -38,6 +38,7 @@ import { describe, type Logger } from '../log';
 import { AttachLocks } from './attachLocks';
 
 export type Attachment = {
+  /** The session reference: `<sandbox>/<id>` for one in a Docker sandbox. The key of everything here. */
   jobId: string;
   fileUri: vscode.Uri;
   fileKey: string;
@@ -497,7 +498,7 @@ export class AttachmentManager implements vscode.Disposable {
     // detach, eviction and self-exit alike (V-9).
     this.log.info(
       `terminal "${attachment.terminalName}" closed (code=${status?.code ?? 'n/a'} reason=${status?.reason ?? 'n/a'}); ` +
-        `job ${attachment.jobId} keeps running`,
+        `the session of job ${attachment.jobId} is not affected`,
     );
   }
 

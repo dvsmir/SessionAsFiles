@@ -7,6 +7,10 @@
  * 15 s otherwise, and **nothing at all** while the window is unfocused (R-401) — a background window
  * polling every 4 s is a battery bug. Focus returning polls immediately, so the pause is invisible.
  *
+ * Sessions in Docker sandboxes are read alongside, one listing per sandbox that is in use, and this is
+ * where a sandbox is kept running or let go (R-655). Their job files cannot be watched, so while a
+ * sandbox is held the loop goes on in an unfocused window, at the idle interval.
+ *
  * `~/.claude/jobs` is watched purely as a *trigger* (R-403, Tier 2): it makes the common case feel
  * instant without becoming a source of truth, and losing it costs only latency.
  */
@@ -16,6 +20,8 @@ import * as vscode from 'vscode';
 import { config } from '../config';
 import { describe, type Logger } from '../log';
 import type { ClaudeCli } from '../claude/cli';
+import type { Sandboxes } from '../claude/sandboxes';
+import { splitRef } from '../core/sandbox';
 import type { SessionRegistry } from '../model/registry';
 import type { Tier2 } from '../model/tier2';
 import type { AttachmentManager } from '../attach/attachmentManager';
@@ -38,6 +44,7 @@ export class StatusPoller implements vscode.Disposable {
     private readonly registry: SessionRegistry,
     private readonly tier2: Tier2,
     private readonly attachments: AttachmentManager,
+    private readonly sandboxes: Sandboxes,
   ) {}
 
   start(): void {
@@ -50,7 +57,14 @@ export class StatusPoller implements vscode.Disposable {
           this.reschedule();
         }
       }),
-      this.attachments.onDidChange(() => this.reschedule()),
+      this.attachments.onDidChange(() => {
+        if (this.sandboxes.isHolding() || this.attachedSandboxes().size > 0) {
+          // Taking hold of a sandbox, or letting go, cannot wait for the next tick.
+          this.trigger('attachments changed');
+        } else {
+          this.reschedule();
+        }
+      }),
     );
     this.trigger('activation');
   }
@@ -82,18 +96,59 @@ export class StatusPoller implements vscode.Disposable {
 
     this.inFlight = true;
     try {
-      const rows = await this.cli.agents();
-      this.failures = 0;
-      await this.registry.applyRows(rows);
-      this.log.trace(`poll (${reason}): ${rows.length} background row(s)`);
+      const bound = this.registry.all().filter((entry) => entry.id);
+      const wanted = new Set(bound.flatMap((entry) => entry.sandbox ?? []));
+      let failure: string | undefined;
+      const [host, snapshot] = await Promise.all([
+        bound.some((entry) => entry.sandbox === undefined)
+          ? this.cli.agents().catch((error: unknown) => {
+              failure = describe(error);
+              return undefined;
+            })
+          : [],
+        this.sandboxes.snapshot(wanted, this.attachedSandboxes()),
+      ]);
+      await this.registry.applyListing({ host, sandboxed: snapshot.rows, sandboxes: snapshot.status });
+      await this.keepSandboxes();
+      if (failure === undefined) {
+        this.failures = 0;
+        this.log.trace(`poll (${reason}): ${(host?.length ?? 0) + snapshot.rows.length} background row(s)`);
+      } else {
+        this.failures++;
+        this.log.warn(`poll failed (${this.failures}): ${failure}`);
+        this.registry.markPollFailure(failure);
+      }
     } catch (error) {
-      this.failures++;
-      const message = describe(error);
-      this.log.warn(`poll failed (${this.failures}): ${message}`);
-      this.registry.markPollFailure(message);
+      this.log.warn(`poll (${reason}): ${describe(error)}`);
     } finally {
       this.inFlight = false;
       this.reschedule();
+    }
+  }
+
+  private attachedSandboxes(): Set<string> {
+    return new Set(this.attachments.attachments().flatMap((attachment) => splitRef(attachment.jobId).sandbox ?? []));
+  }
+
+  /**
+   * R-655. Hold every running sandbox with a session that is attached or working. One that has stopped
+   * is let go, because holding it would start it again; one that did not answer stays as it is.
+   */
+  private async keepSandboxes(): Promise<void> {
+    const attached = this.attachedSandboxes();
+    const held = this.sandboxes.held();
+    const keep = new Set<string>();
+    for (const { sandbox, sandboxStatus, derived } of this.registry.all()) {
+      if (sandbox === undefined) {
+        continue;
+      }
+      const inUse = attached.has(sandbox) || derived.state === 'working';
+      if ((sandboxStatus === 'running' && inUse) || (sandboxStatus === 'unknown' && held.has(sandbox))) {
+        keep.add(sandbox);
+      }
+    }
+    if (!this.disposed) {
+      await this.sandboxes.holdOnly(keep);
     }
   }
 
@@ -119,7 +174,7 @@ export class StatusPoller implements vscode.Disposable {
       return Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (this.failures - 1));
     }
     if (!vscode.window.state.focused) {
-      return undefined;
+      return this.sandboxes.isHolding() ? config.poll().idleIntervalMs : undefined;
     }
     const bound = this.registry.all().filter((entry) => entry.id);
     if (bound.length === 0) {

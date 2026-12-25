@@ -18,7 +18,10 @@ export async function run(): Promise<void> {
   });
 
   const here = __dirname;
-  for (const file of fs.readdirSync(here).filter((name) => name.endsWith('.test.js')).sort()) {
+  const [only, except] = [process.env.SESSION_FILES_IT_ONLY, process.env.SESSION_FILES_IT_EXCEPT];
+  const selected = (name: string): boolean =>
+    name.endsWith('.test.js') && (!only || name.startsWith(only)) && (!except || !name.startsWith(except));
+  for (const file of fs.readdirSync(here).filter(selected).sort()) {
     mocha.addFile(path.join(here, file));
   }
 

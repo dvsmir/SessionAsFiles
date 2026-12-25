@@ -13,6 +13,10 @@
  *
  * So every run is a fresh folder under one fixed parent, which the developer trusts once, and a
  * pre-flight check says so in seconds instead of after a VS Code download with every job test red.
+ *
+ * `SESSION_FILES_IT_ONLY=<file prefix>` and `SESSION_FILES_IT_EXCEPT=<file prefix>` select suites. Each
+ * run has its own VS Code profile, so two selections can run side by side: `sandbox` takes minutes,
+ * most of it waiting for a sandbox to stop.
  */
 
 import { spawnSync } from 'child_process';
@@ -52,6 +56,8 @@ async function main(): Promise<void> {
   const root = fs.realpathSync.native(IT_ROOT);
   const workspace = fs.realpathSync.native(fs.mkdtempSync(path.join(root, 'run-')));
 
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'session-files-profile-'));
+
   try {
     await assertClaudeTrusts(workspace, root);
     await runTests({
@@ -60,6 +66,7 @@ async function main(): Promise<void> {
       extensionTestsEnv: withoutHostLeakage(),
       launchArgs: [
         workspace,
+        `--user-data-dir=${profile}`,
         '--disable-extensions',
         '--disable-workspace-trust',
         '--skip-welcome',
@@ -69,7 +76,9 @@ async function main(): Promise<void> {
     });
   } finally {
     // Best-effort: a still-running `--exec` job may hold its log file open on Windows.
-    fs.rmSync(workspace, { recursive: true, force: true, maxRetries: 3 });
+    for (const folder of [workspace, profile]) {
+      fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+    }
   }
 }
 

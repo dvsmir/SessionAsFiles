@@ -37,6 +37,13 @@ export type AgentRow = {
    * yellow badge lights up without a code change.
    */
   waitingFor?: string;
+  /**
+   * Not from the listing. A session in a sandbox brings its Tier 2 facts along, because its `state.json`
+   * is not on this machine (see core/sandbox). `interrupted`: its process was ended from outside.
+   */
+  needs?: string;
+  detail?: string;
+  interrupted?: boolean;
 };
 
 function asString(value: unknown): string | undefined {
@@ -154,7 +161,9 @@ export function findRowById(rows: readonly AgentRow[], id: string): AgentRow | u
   if (exact) {
     return exact;
   }
-  if (id.length >= 6 && id.length < 8) {
+  // The job id, without the sandbox a reference may start with.
+  const digits = id.length - (id.lastIndexOf('/') + 1);
+  if (digits >= 6 && digits < 8) {
     const prefixed = rows.filter((row) => row.id.startsWith(id));
     if (prefixed.length === 1) {
       return prefixed[0];

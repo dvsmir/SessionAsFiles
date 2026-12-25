@@ -7,6 +7,7 @@
 
   "cmd.newInFolder": "New Session in Folder…",
   "cmd.newSibling": "New Session Next to This File",
+  "cmd.newInSandbox": "New Session in Docker Sandbox…",
   "cmd.open": "Open Session",
   "cmd.detach": "Detach (leave running)",
   "cmd.peekLogs": "Peek Session Output",
@@ -24,6 +25,7 @@
   "cmd.showSessions": "Show Sessions…",
 
   "config.executablePath": "Absolute path to the `claude` executable. Empty means auto-detect (settings path → `PATH` → known install locations). A `.cmd`/`.ps1`/extensionless npm shim is resolved through to the native executable — the shim itself is never launched.",
+  "config.sandboxExecutablePath": "Absolute path to `sbx`, the Docker Sandboxes command line, for **New Session in Docker Sandbox**. Empty means auto-detect (`PATH` → known install locations).",
   "config.cwdStrategy": "Working directory for a new session.",
   "config.cwdStrategy.fileFolder": "The folder containing the session file (the default — sessions become a map of who works where).",
   "config.cwdStrategy.workspaceRoot": "The workspace folder containing the session file.",

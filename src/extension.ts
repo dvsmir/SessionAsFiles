@@ -15,7 +15,9 @@
 import * as vscode from 'vscode';
 
 import { ClaudeCli } from './claude/cli';
+import { Sandboxes } from './claude/sandboxes';
 import { findRowById, type AgentRow } from './core/rows';
+import { splitRef, type SandboxInfo } from './core/sandbox';
 import { registerCommands } from './commands';
 import { config, onConfigChange } from './config';
 import { describe, Logger } from './log';
@@ -60,23 +62,29 @@ export function activate(context: vscode.ExtensionContext): void {
 async function activateTrusted(context: vscode.ExtensionContext, log: Logger): Promise<void> {
   void vscode.commands.executeCommand('setContext', 'sessionFiles.untrusted', false);
 
-  const cli = new ClaudeCli(log, {
-    executablePath: () => config.executablePath(),
-    terminalEnv: () => config.terminalEnv(),
-  });
+  const sandboxes = new Sandboxes(log, { sandboxExecutablePath: () => config.sandboxExecutablePath() });
+  const cli = new ClaudeCli(
+    log,
+    {
+      executablePath: () => config.executablePath(),
+      terminalEnv: () => config.terminalEnv(),
+    },
+    sandboxes,
+  );
   const tier2 = new Tier2(log);
   const store = new SessionFileStore(log);
   const registry = new SessionRegistry(log, store, tier2);
   const attachments = new AttachmentManager(log, cli, context);
-  const dispatcher = new Dispatcher(log, cli, store, registry, context);
-  const lifecycle = new Lifecycle(log, cli, store, registry, attachments, dispatcher, tier2, context);
+  const dispatcher = new Dispatcher(log, cli, store, registry, context, sandboxes);
+  const lifecycle = new Lifecycle(log, cli, store, registry, attachments, dispatcher, tier2, context, sandboxes);
   const decorations = new SessionDecorationProvider(registry);
   const attention = new AttentionTracker(log, registry, attachments, context);
   const statusBar = new SessionStatusBar(registry);
-  const poller = new StatusPoller(log, cli, registry, tier2, attachments);
+  const poller = new StatusPoller(log, cli, registry, tier2, attachments, sandboxes);
   const fileOps = new FileOperations(log, cli, registry, attachments, dispatcher, poller);
 
   context.subscriptions.push(
+    sandboxes,
     registry,
     attachments,
     decorations,
@@ -93,7 +101,7 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
         webviewOptions: { retainContextWhenHidden: false, enableFindWidget: false },
       },
     ),
-    ...registerCommands({ log, cli, registry, attachments, dispatcher, lifecycle, poller, context }),
+    ...registerCommands({ log, cli, registry, attachments, dispatcher, lifecycle, poller, sandboxes, context }),
     onConfigChange(() => {
       log.setLevel(config.logLevel());
       cli.reset();
@@ -112,15 +120,22 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
   fileOps.start();
   poller.start();
 
+  const unreadable = (error: unknown): undefined => {
+    log.warn(`could not read the listing before restoring sessions: ${describe(error)}`);
+  };
   let listing: Promise<AgentRow[] | undefined> | undefined;
+  let sandboxList: Promise<SandboxInfo[] | undefined> | undefined;
   await attachments.restoreMissing({
     boundJob: async (file) => (await registry.refresh(file))?.id,
     listed: async (jobId) => {
       // One listing answers for every session being restored.
-      listing ??= cli.agents().catch((error: unknown) => {
-        log.warn(`could not read the listing before restoring sessions: ${describe(error)}`);
-        return undefined;
-      });
+      const { sandbox } = splitRef(jobId);
+      if (sandbox !== undefined) {
+        // Its sandbox has usually stopped since. The session is still in there, and attaching starts it.
+        sandboxList ??= sandboxes.list().catch(unreadable);
+        return (await sandboxList)?.some((info) => info.name === sandbox);
+      }
+      listing ??= cli.agents().catch(unreadable);
       const rows = await listing;
       return rows && findRowById(rows, jobId) !== undefined;
     },
