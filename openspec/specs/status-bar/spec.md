@@ -25,10 +25,14 @@ The item SHALL have the warning background while a session needs input and the u
 - **THEN** `1!` stays and the background goes away
 
 ### Requirement: R-320 Picking a session
-Selecting the item SHALL list all session files, the most urgent first, and open the one the user picks. The tooltip names the five most urgent sessions with their state.
+Selecting the item SHALL focus the sessions view, or, when the view is turned off, list all session files with the most urgent first and open the one the user picks. The tooltip names the five most urgent sessions with their state.
+
+#### Scenario: Select
+- **WHEN** a user selects the item
+- **THEN** the sessions view has the focus
 
 #### Scenario: Pick
-- **WHEN** a user selects the item and picks a session
+- **WHEN** `sessionFiles.tree.enabled` is off and a user selects the item and picks a session
 - **THEN** that session opens
 
 ### Requirement: R-321 Outdated numbers are marked
