@@ -324,6 +324,8 @@ sense this document means — and each one could stop being true on a VS Code up
 | V-7 | A *reopen* is a different mechanism from a *reload*: the client is killed and VS Code **re-executes the original command line** | ✅ **S-2**: graceful `closeWindow` → client exits `Shutdown` → relaunch spawns a brand-new `claude attach <id>` (16468→162500, reproduced 148596→135416), tab and name preserved. A live attachment may therefore exist before the extension's restore logic runs (R-134d) |
 | V-8 | Activations can see editor-area terminals the extension never created | ✅ **S-2**: after abnormally terminated windows, up to **two** extra terminals named `pwsh` with default-profile `creationOptions`. They accumulate. Name matching rejects them cleanly; `creationOptions` matching cannot, since V-3 makes a *restored* attachment look identical |
 | V-9 | `TerminalExitStatus.reason` is not an intent signal | ✅ **S-2/S-3**: `3` (`User`) observed for a self-exiting process, a Ctrl+Z detach and an eviction alike. Only `1` (`Shutdown`) is unambiguous — the window is closing (R-132a) |
+| V-10 | When the pty host has lost a persistent terminal, VS Code puts a **default-profile shell** in its editor tab, in the same group and at the same index. By extension activation it has already renamed itself, so `Terminal.name` no longer matches | ✅ **S-12** (1.151.1): hard-killed window, relaunched; log says `Could not find pty N on pty host` |
+| V-11 | `Terminal.shellIntegration` is defined on a *live* restored `claude attach` terminal, and `state.isInteractedWith` is `true` on every restored terminal before any input. Neither says anything about what runs there | ✅ **S-12** (1.151.1) |
 
 V-3 and V-4 together are the load-bearing negative result: they eliminate both surfaces a naive
 implementation would use to recognise its own restored attachment, leaving `Terminal.name` (V-5) as the
@@ -435,6 +437,7 @@ run 2026-09-14 during M1, when the renderer question arrived.
 | S-9 | How do we invoke the CLI safely across install shapes? | ✅ **Resolved** — resolve to the native executable; every shell hop is exploitable | R-610, R-610a, R-610b, R-701 |
 | S-10 | What is the real `agents --json` row shape? | ✅ **Resolved** — four recorded facts were wrong; see §5 | R-202, R-203, R-222, R-302…R-305 · §5 |
 | S-11 | Can a dispatched session get `tui: fullscreen` **without** touching the user’s settings file? | ✅ **Resolved** — `--bg --settings '{"tui":"fullscreen"}'` is accepted, reaches `launch.args`, and is recorded in `respawnFlags` so Restart preserves it; nothing in the CLI's renderer resolution order suppresses fullscreen for a background worker. ⚠️ The *visual* confirmation is manual — `claude logs` returns a normalised snapshot, so no headless probe can tell the renderers apart | R-125, R-125a, R-620a · §3 |
+| S-12 | What does a lost attach terminal look like after a restart, and can it be recognised? | ✅ **Resolved** — a renamed default shell, recognisable only by tab position | R-134, R-134c, R-134d · §6.1 (V-10, V-11) |
 
 Two questions remain open **by observation, not by omission**, and are marked ⚠️ UNDETERMINED at every
 point they touch: the `claude logs` retention window (§7) and the predicate gating which completed rows

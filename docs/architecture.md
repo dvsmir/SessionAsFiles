@@ -297,7 +297,7 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
   crash. Reconsider if `onDidWriteTerminalData` is finalised, or if the CLI grows a way to ask who is
   attached.
 - **Reload restoration** (R-134): open attachments are recorded in `workspaceState` as
-  `{file, jobId, terminalName}`. Restoration is real but **conditional and lossy** ⚠️→✅ (S-2), so the
+  `{file, jobId, terminalName, position}`. Restoration is real but **conditional and lossy** ⚠️→✅ (S-2), so the
   activation algorithm is fixed:
 
   1. Read `terminal.integrated.enablePersistentSessions` via `inspect()`. Effectively `false` → skip
@@ -313,7 +313,12 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
      `onDidChangeTerminalState` with a timeout — it is **eventually consistent**, absent at t+0 and
      present by t+3 s, so a single sample would reject a good terminal (R-134c).
   4. On any failure, fresh attach — idempotent and cheap, since `attach` is a client and known harmless
-     to the job.
+     to the job. `restoreMissing` does this after activation, in the background, for every record without
+     a terminal; it first checks the file's binding, one `agents --json` listing, and the attach lock.
+     A lock counts only if its owner is alive and its heartbeat advances, so a killed window's note does
+     not block its own restart.
+  5. Close the empty shell VS Code left in a lost session's tab, recognised by position (`core/restore.ts`,
+     S-12). Positions are matched before anything is opened, because every new tab shifts them.
 
   Two things the sweep must tolerate (R-134d): a *reopen* (as opposed to a reload) kills the client and
   **re-executes the original command line**, so a live attachment may already exist before this code

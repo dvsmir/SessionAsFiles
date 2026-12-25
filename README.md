@@ -96,7 +96,7 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Open / re-attach, one client per job | click the file, or `Session: Open Session` |
 | Close the tab without stopping the job | just close it — this is the whole point |
 | Detach explicitly (graceful, `^Z`) | `Session: Detach` from the terminal tab's context menu |
-| Adopt terminals that survived a window reload | automatic, when `terminal.integrated.enablePersistentSessions` is on |
+| Get your session tabs back after a reload, a restart or a crash | automatic. Terminals VS Code kept are adopted; the others are attached again in their old editor group |
 | A renderer suited to an editor tab | `sessionFiles.terminal.tui` defaults to `fullscreen`, per session — your own settings file is untouched |
 | Explorer badges at two volumes | a weak `●` while a session works · `!` it asked something · `✓` it finished · `✕` it failed |
 | Folder rollup | a collapsed folder shows the most urgent thing inside it: a question beats an ending beats work in progress |

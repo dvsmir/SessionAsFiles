@@ -1,8 +1,10 @@
 /**
  * Activation. Two rules govern this file:
  *
- *  - Activation spawns nothing. `claude` is resolved and probed on first *use*, so a workspace that
- *    merely contains a `.session` file costs a few milliseconds and no subprocess (R-410, §11).
+ *  - Activation spawns nothing by itself. `claude` is resolved and probed on first *use*, so a
+ *    workspace that merely contains a `.session` file costs a few milliseconds and no subprocess
+ *    (R-410, §11). The one exception is a session that was open when the window closed and whose
+ *    terminal VS Code did not bring back: it is attached again (R-134).
  *  - An untrusted workspace gets the read-only half of the extension: no dispatch, no attach, no
  *    process of any kind, because a `.session` file is a file that starts an agent (R-600).
  *
@@ -13,9 +15,10 @@
 import * as vscode from 'vscode';
 
 import { ClaudeCli } from './claude/cli';
+import { findRowById, type AgentRow } from './core/rows';
 import { registerCommands } from './commands';
 import { config, onConfigChange } from './config';
-import { Logger } from './log';
+import { describe, Logger } from './log';
 import { SessionRegistry } from './model/registry';
 import { Tier2 } from './model/tier2';
 import { AttachmentManager } from './attach/attachmentManager';
@@ -108,6 +111,20 @@ async function activateTrusted(context: vscode.ExtensionContext, log: Logger): P
   // After `start()`, so the first snapshot of bindings sees the files that were just discovered.
   fileOps.start();
   poller.start();
+
+  let listing: Promise<AgentRow[] | undefined> | undefined;
+  await attachments.restoreMissing({
+    boundJob: async (file) => (await registry.refresh(file))?.id,
+    listed: async (jobId) => {
+      // One listing answers for every session being restored.
+      listing ??= cli.agents().catch((error: unknown) => {
+        log.warn(`could not read the listing before restoring sessions: ${describe(error)}`);
+        return undefined;
+      });
+      const rows = await listing;
+      return rows && findRowById(rows, jobId) !== undefined;
+    },
+  });
 }
 
 /**

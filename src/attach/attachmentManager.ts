@@ -13,8 +13,10 @@
  *    detach, an eviction by another window, and the client exiting on its own (V-9). Success is
  *    "the terminal left `window.terminals` within 2 s", nothing more (R-132a).
  *
- * The re-attach path is the primary path. Adoption is an optimisation layered on top of it: with
- * `terminal.integrated.enablePersistentSessions` off, every reload simply re-attaches on demand.
+ * Startup therefore has two halves (R-134). Adoption takes over the terminals VS Code kept, by name.
+ * Every recorded session it could not account for is then attached again in its old editor group, and
+ * the empty shell VS Code may have left in its tab is closed (#8). With
+ * `terminal.integrated.enablePersistentSessions` off, only the second half has anything to do.
  */
 
 import * as path from 'path';
@@ -23,8 +25,16 @@ import * as vscode from 'vscode';
 import { config } from '../config';
 import { uniqueTerminalName } from '../core/names';
 import { renderCommand } from '../core/argv';
+import {
+  findReplacements,
+  isPlainShell,
+  parseRecords,
+  type RecordedAttachment,
+  type TabFacts,
+  type TabPosition,
+} from '../core/restore';
 import type { ClaudeCli } from '../claude/cli';
-import type { Logger } from '../log';
+import { describe, type Logger } from '../log';
 import { AttachLocks } from './attachLocks';
 
 export type Attachment = {
@@ -35,17 +45,39 @@ export type Attachment = {
   terminal: vscode.Terminal;
   /** True when this attachment was picked up after a window reload rather than created. */
   adopted: boolean;
+  /** Its editor tab's last known place. Undefined while it is in the panel or has no tab yet. */
+  position?: TabPosition;
 };
 
-type PersistedAttachment = { file: string; jobId: string; terminalName: string };
+type OpenTarget = { uri: vscode.Uri; jobId: string; label: string };
+
+/** What {@link AttachmentManager.restoreMissing} asks the rest of the extension. */
+export type RestoreChecks = {
+  /** The job a file is bound to now; undefined when the file is gone or unbound. */
+  boundJob(file: vscode.Uri): Promise<string | undefined>;
+  /** Whether the supervisor lists the job; undefined when that could not be read (R-502). */
+  listed(jobId: string): Promise<boolean | undefined>;
+};
 
 const STATE_KEY = 'sessionFiles.attachments';
 const DETACH_KEY = '\x1a';
 const DETACH_TIMEOUT_MS = 2_000;
+/** How long an adopted terminal may take to say which shell it runs. Observed: ≤ 3 s (S-2, S-12). */
+const LIVENESS_TIMEOUT_MS = 15_000;
+/** VS Code may still be handing over terminals when the extension starts; give it this long. */
+const RESTORE_GRACE_MS = 1_500;
 const ATTACH_ICON = new vscode.ThemeIcon('comment-discussion');
 
 export class AttachmentManager implements vscode.Disposable {
   private readonly byJob = new Map<string, Attachment>();
+  /**
+   * Records with no live terminal that must stay in `workspaceState`: sessions still to be restored,
+   * and sessions whose terminal closed because the window is closing. The latter are exactly the ones
+   * the next start has to bring back.
+   */
+  private readonly retained = new Map<string, RecordedAttachment>();
+  /** Opens in progress, so that a restore and a click on the file never create two clients. */
+  private readonly opening = new Map<string, Promise<vscode.Terminal>>();
   private readonly locks: AttachLocks;
   private readonly disposables: vscode.Disposable[] = [];
   private readonly changed = new vscode.EventEmitter<void>();
@@ -61,23 +93,27 @@ export class AttachmentManager implements vscode.Disposable {
     this.disposables.push(
       this.locks,
       vscode.window.onDidCloseTerminal((terminal) => this.handleClosed(terminal)),
+      vscode.window.tabGroups.onDidChangeTabs(() => this.trackPositions()),
+      vscode.window.tabGroups.onDidChangeTabGroups(() => this.trackPositions()),
     );
   }
 
   /**
    * R-134. Called once on activation, before anything else can create a terminal, so an adopted
-   * terminal is never shadowed by a second attach to the same job.
+   * terminal is never shadowed by a second attach to the same job. What it cannot account for is kept
+   * for {@link restoreMissing}.
    */
   async adoptExisting(): Promise<void> {
-    const persisted = this.context.workspaceState.get<PersistedAttachment[]>(STATE_KEY) ?? [];
+    const persisted = parseRecords(this.context.workspaceState.get(STATE_KEY));
     if (persisted.length === 0) {
       return;
     }
     if (!config.persistentSessionsEnabled()) {
-      // R-134b: VS Code did not keep the processes, so the records are worthless. Drop them and let
-      // the re-attach path do its job.
+      // R-134b: VS Code did not keep the processes, so there is nothing to adopt.
       this.log.info('terminal.integrated.enablePersistentSessions is off: not adopting, will re-attach');
-      await this.persist();
+      for (const record of persisted) {
+        this.retained.set(record.jobId, record);
+      }
       return;
     }
 
@@ -86,50 +122,195 @@ export class AttachmentManager implements vscode.Disposable {
       const terminal = vscode.window.terminals.find(
         (candidate) => candidate.name === record.terminalName && !claimed.has(candidate.name),
       );
-      if (!terminal) {
-        this.log.debug(`no surviving terminal named "${record.terminalName}" for job ${record.jobId}`);
-        continue;
-      }
-      if (terminal.exitStatus !== undefined) {
-        this.log.debug(`terminal "${record.terminalName}" already exited; not adopting`);
+      if (!terminal || terminal.exitStatus !== undefined) {
+        this.log.info(`no surviving terminal named "${record.terminalName}" for job ${record.jobId}`);
+        this.retained.set(record.jobId, record);
         continue;
       }
       claimed.add(terminal.name);
-
-      const fileUri = vscode.Uri.parse(record.file);
-      this.byJob.set(record.jobId, {
-        jobId: record.jobId,
-        fileUri,
-        fileKey: fileUri.toString(),
-        terminalName: terminal.name,
-        terminal,
-        adopted: true,
-      });
-      void this.locks.claim(record.jobId, terminal.name);
-      this.log.info(`adopted terminal "${terminal.name}" for job ${record.jobId}`);
-      this.watchLiveness(terminal, record.jobId);
+      this.adopt(record, terminal);
     }
 
+    this.trackPositions();
     await this.persist();
     this.publish();
+  }
+
+  private adopt(record: RecordedAttachment, terminal: vscode.Terminal): void {
+    const fileUri = vscode.Uri.parse(record.file);
+    this.retained.delete(record.jobId);
+    this.byJob.set(record.jobId, {
+      jobId: record.jobId,
+      fileUri,
+      fileKey: fileUri.toString(),
+      terminalName: terminal.name,
+      terminal,
+      adopted: true,
+      position: record.position,
+    });
+    void this.locks.claim(record.jobId, terminal.name);
+    this.log.info(`adopted terminal "${terminal.name}" for job ${record.jobId}`);
+    this.watchLiveness(terminal, record.jobId);
   }
 
   /**
    * R-134c. `Terminal.state.shell` is *eventually* consistent — it is empty immediately after a reload
    * and fills in later — so liveness is observed through the change event, never sampled once. An
-   * adopted terminal that turns out to be dead is dropped; a terminal we do not own is never touched
-   * (R-134d).
+   * adopted terminal that turns out to run a plain shell is VS Code's stand-in under our name: it is
+   * replaced by a fresh attach. One that never says is kept, since silence proves nothing.
    */
   private watchLiveness(terminal: vscode.Terminal, jobId: string): void {
-    const subscription = vscode.window.onDidChangeTerminalState((changed) => {
-      if (changed !== terminal) {
-        return;
+    const settled = (): boolean => {
+      const { shell } = terminal.state as { shell?: string };
+      if (shell === undefined) {
+        return false;
       }
-      const shell = (changed.state as { shell?: string }).shell;
-      this.log.debug(`adopted terminal "${terminal.name}" (job ${jobId}) state: shell=${shell ?? '(none)'}`);
+      this.log.debug(`adopted terminal "${terminal.name}" (job ${jobId}) runs ${shell}`);
+      if (isPlainShell(shell)) {
+        void this.replaceStandIn(terminal, jobId);
+      }
+      return true;
+    };
+    if (settled()) {
+      return;
+    }
+    const stop = (): void => {
+      clearTimeout(timer);
       subscription.dispose();
+    };
+    const subscription = vscode.window.onDidChangeTerminalState((changed) => {
+      if (changed === terminal && settled()) {
+        stop();
+      }
     });
-    this.disposables.push(subscription);
+    const timer = setTimeout(() => {
+      this.log.debug(`adopted terminal "${terminal.name}" (job ${jobId}) did not report its shell; keeping it`);
+      stop();
+    }, LIVENESS_TIMEOUT_MS);
+    this.disposables.push({ dispose: stop });
+  }
+
+  private async replaceStandIn(terminal: vscode.Terminal, jobId: string): Promise<void> {
+    const attachment = this.byJob.get(jobId);
+    if (attachment?.terminal !== terminal) {
+      return;
+    }
+    this.log.info(`terminal "${terminal.name}" came back as a plain shell; attaching job ${jobId} again`);
+    this.byJob.delete(jobId);
+    const record = this.recordOf(attachment);
+    this.retained.set(jobId, record);
+    try {
+      await this.reattach(record, attachment.terminalName);
+      terminal.dispose();
+    } catch (error) {
+      this.log.warn(`could not re-attach job ${jobId}: ${describe(error)}`);
+      this.publish();
+    }
+  }
+
+  /**
+   * The second half of R-134: every recorded session without a terminal gets a fresh attach, in the
+   * background and in its old editor group. Unlike adoption this starts processes, but only for sessions
+   * that were open when the window closed.
+   *
+   * A record is dropped, not restored, when its file no longer points at the job, when the supervisor
+   * no longer lists the job, or when another window has it: restoring must never evict a viewer.
+   */
+  async restoreMissing(checks: RestoreChecks): Promise<void> {
+    if (this.retained.size === 0) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, RESTORE_GRACE_MS));
+
+    const persistent = config.persistentSessionsEnabled();
+    const lost: RecordedAttachment[] = [];
+    for (const record of [...this.retained.values()]) {
+      const late = persistent
+        ? vscode.window.terminals.find(
+            (terminal) =>
+              terminal.name === record.terminalName &&
+              terminal.exitStatus === undefined &&
+              !this.attachmentForTerminal(terminal),
+          )
+        : undefined;
+      if (this.byJob.has(record.jobId)) {
+        this.retained.delete(record.jobId);
+      } else if (late) {
+        this.adopt(record, late);
+      } else {
+        lost.push(record);
+      }
+    }
+
+    // Matched before anything is opened: every new tab shifts the positions after it.
+    const attachedNames = new Set([...this.byJob.values()].map((attachment) => attachment.terminalName));
+    const standIns = persistent ? findReplacements(lost, editorTabs(), attachedNames) : new Map<string, never>();
+
+    for (const record of lost) {
+      try {
+        const reason = await this.whyNotRestore(record, checks);
+        if (reason) {
+          this.log.info(`not restoring "${record.terminalName}" (job ${record.jobId}): ${reason}`);
+          this.retained.delete(record.jobId);
+        } else {
+          await this.reattach(record);
+          this.log.info(`restored job ${record.jobId} in terminal "${record.terminalName}"`);
+        }
+        // After the attach, so that closing the shell cannot empty and remove the editor group.
+        const standIn = standIns.get(record.jobId);
+        if (standIn) {
+          this.log.info(`closing the empty shell left in place of "${record.terminalName}"`);
+          await vscode.window.tabGroups.close(standIn.tab, true);
+        }
+      } catch (error) {
+        // The record stays, so the next start tries again.
+        this.log.warn(`could not restore "${record.terminalName}" (job ${record.jobId}): ${describe(error)}`);
+      }
+    }
+    await this.persist();
+    this.publish();
+  }
+
+  private async whyNotRestore(record: RecordedAttachment, checks: RestoreChecks): Promise<string | undefined> {
+    if ((await checks.boundJob(vscode.Uri.parse(record.file))) !== record.jobId) {
+      return 'its file is gone or points at another session';
+    }
+    if ((await checks.listed(record.jobId)) === false) {
+      return 'Claude Code no longer lists it';
+    }
+    if (await this.locks.isHeldElsewhere(record.jobId)) {
+      return 'another window is attached to it';
+    }
+    return undefined;
+  }
+
+  private reattach(record: RecordedAttachment, reusableName?: string): Promise<vscode.Terminal> {
+    return this.open(
+      { uri: vscode.Uri.parse(record.file), jobId: record.jobId, label: record.terminalName },
+      { viewColumn: record.position?.viewColumn, preserveFocus: true, reusableName },
+    );
+  }
+
+  /** Keeps each attachment's recorded place current, so a crash at any moment leaves the right one. */
+  private trackPositions(): void {
+    const tabs = editorTabs();
+    let moved = false;
+    for (const attachment of this.byJob.values()) {
+      const tab = tabs.find((candidate) => candidate.isTerminal && candidate.label === attachment.terminalName);
+      if (!tab) {
+        // Not news: it may not exist yet, or the window may be closing.
+        continue;
+      }
+      const { viewColumn, index, groupSize } = tab;
+      const old = attachment.position;
+      if (viewColumn !== old?.viewColumn || index !== old.index || groupSize !== old.groupSize) {
+        attachment.position = { viewColumn, index, groupSize };
+        moved = true;
+      }
+    }
+    if (moved) {
+      void this.persist();
+    }
   }
 
   attachmentForFile(uri: vscode.Uri): Attachment | undefined {
@@ -176,14 +357,26 @@ export class AttachmentManager implements vscode.Disposable {
    * would silently evict the first.
    */
   async open(
-    target: { uri: vscode.Uri; jobId: string; label: string },
-    options: { viewColumn?: vscode.ViewColumn; preserveFocus?: boolean } = {},
+    target: OpenTarget,
+    options: { viewColumn?: vscode.ViewColumn; preserveFocus?: boolean; reusableName?: string } = {},
   ): Promise<vscode.Terminal> {
-    const existing = this.byJob.get(target.jobId);
+    // No await before `opening` is set, or two calls in the same tick would both get past this.
+    const existing = this.byJob.get(target.jobId)?.terminal ?? this.opening.get(target.jobId);
     if (existing) {
-      existing.terminal.show(options.preserveFocus ?? false);
-      return existing.terminal;
+      const terminal = await existing;
+      terminal.show(options.preserveFocus ?? false);
+      return terminal;
     }
+    const opening = this.create(target, options).finally(() => this.opening.delete(target.jobId));
+    this.opening.set(target.jobId, opening);
+    return opening;
+  }
+
+  private async create(
+    target: OpenTarget,
+    options: { viewColumn?: vscode.ViewColumn; preserveFocus?: boolean; reusableName?: string },
+  ): Promise<vscode.Terminal> {
+    const preserveFocus = options.preserveFocus ?? false;
 
     const heldElsewhere = await this.locks.peek(target.jobId);
     if (heldElsewhere) {
@@ -201,7 +394,12 @@ export class AttachmentManager implements vscode.Disposable {
     }
 
     const { executable, args } = await this.cli.attachCommand(target.jobId);
-    const name = uniqueTerminalName(target.label, path.basename(path.dirname(target.uri.fsPath)), this.takenNames());
+    const taken = this.takenNames();
+    if (options.reusableName !== undefined) {
+      // The terminal that has it is about to be closed.
+      taken.delete(options.reusableName);
+    }
+    const name = uniqueTerminalName(target.label, path.basename(path.dirname(target.uri.fsPath)), taken);
     const cwd = path.dirname(target.uri.fsPath);
 
     const terminal = vscode.window.createTerminal({
@@ -210,12 +408,13 @@ export class AttachmentManager implements vscode.Disposable {
       shellArgs: args,
       cwd,
       iconPath: ATTACH_ICON,
-      location: { viewColumn: options.viewColumn ?? vscode.ViewColumn.Active, preserveFocus: false },
+      location: { viewColumn: options.viewColumn ?? vscode.ViewColumn.Active, preserveFocus },
       // Transient terminals are not restored, which would defeat adoption entirely (R-134).
       isTransient: false,
       message: `\x1b[2m${renderCommand(executable, args)}\x1b[0m`,
     });
 
+    this.retained.delete(target.jobId);
     this.byJob.set(target.jobId, {
       jobId: target.jobId,
       fileUri: target.uri,
@@ -229,7 +428,7 @@ export class AttachmentManager implements vscode.Disposable {
     this.publish();
     this.log.info(`attached job ${target.jobId} in terminal "${name}"`);
 
-    terminal.show(options.preserveFocus ?? false);
+    terminal.show(preserveFocus);
     return terminal;
   }
 
@@ -282,12 +481,18 @@ export class AttachmentManager implements vscode.Disposable {
       // Not ours. R-134d: never assume an unowned terminal is a stray attachment.
       return;
     }
+    const status = terminal.exitStatus;
     this.byJob.delete(attachment.jobId);
-    void this.locks.release(attachment.jobId);
+    if (status?.reason === vscode.TerminalExitReason.Shutdown) {
+      // The window is closing, not the tab. The record is what the next start restores from (#8).
+      this.retained.set(attachment.jobId, this.recordOf(attachment));
+      this.locks.releaseNow(attachment.jobId);
+    } else {
+      void this.locks.release(attachment.jobId);
+    }
     void this.persist();
     this.publish();
 
-    const status = terminal.exitStatus;
     // The exit status is logged for support and deliberately not interpreted: code 0 / reason 3 means
     // detach, eviction and self-exit alike (V-9).
     this.log.info(
@@ -305,12 +510,17 @@ export class AttachmentManager implements vscode.Disposable {
   }
 
   private async persist(): Promise<void> {
-    const records: PersistedAttachment[] = [...this.byJob.values()].map((attachment) => ({
+    const records = [...this.byJob.values()].map((attachment) => this.recordOf(attachment));
+    await this.context.workspaceState.update(STATE_KEY, [...records, ...this.retained.values()]);
+  }
+
+  private recordOf(attachment: Attachment): RecordedAttachment {
+    return {
       file: attachment.fileKey,
       jobId: attachment.jobId,
       terminalName: attachment.terminalName,
-    }));
-    await this.context.workspaceState.update(STATE_KEY, records);
+      ...(attachment.position ? { position: attachment.position } : {}),
+    };
   }
 
   private publish(): void {
@@ -326,4 +536,18 @@ export class AttachmentManager implements vscode.Disposable {
       disposable.dispose();
     }
   }
+}
+
+/** Every editor tab, flattened, with the facts {@link findReplacements} decides on. */
+function editorTabs(): (TabFacts & { tab: vscode.Tab })[] {
+  return vscode.window.tabGroups.all.flatMap((group) =>
+    group.tabs.map((tab, index) => ({
+      tab,
+      viewColumn: group.viewColumn,
+      index,
+      label: tab.label,
+      groupSize: group.tabs.length,
+      isTerminal: tab.input instanceof vscode.TabInputTerminal,
+    })),
+  );
 }

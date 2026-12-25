@@ -359,7 +359,8 @@ the developer's real profile and windows out of reach.
 | Reload with `enablePersistentSessions` at its default | The terminal is adopted by `Terminal.name`, the `processId` is unchanged, and **no second attach is spawned** (R-134, R-134a) |
 | Reload with `enablePersistentSessions: false` | Adoption is skipped without even looking at `window.terminals`, and exactly one fresh attach is created (R-134b) |
 | Adoption when `Terminal.state.shell` is not yet populated | The check waits on `onDidChangeTerminalState` and still adopts — a single sample at t+0 would re-attach needlessly (R-134c) |
-| An editor-area terminal named something else present at activation | Neither adopted nor **disposed** (R-134d) |
+| An editor-area terminal named something else present at activation | Neither adopted nor **disposed** (R-134d), unless it sits exactly where a lost session's tab was |
+| The window's process tree is killed, then VS Code starts again | Each session is attached once, in its old editor group, and the empty shells are gone (R-134, #8). Harness: `.spikes/restart-harness/` |
 | Two session files with the same basename in one window | Tab names are disambiguated, and each adopts its own terminal after a reload (R-122a) |
 | Graceful detach | The terminal leaves `window.terminals` inside 2 s and the job row still reads `working` with `pid`/`startedAt`/`sessionId` unchanged (R-132) |
 | Detach — negative control | A benign **non-submitting** write through the same code path leaves the client alive. Without this the test proves only "writing to the conpty kills things" (S-3's control) |

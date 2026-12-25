@@ -451,7 +451,12 @@ The requirement the whole idea rests on, stated exhaustively.
   and **MUST** be confirmed when the state is `working`.
 - R-134 On window reload or reopen, for every session file recorded as having an open tab, the extension
   **MUST** end up with **exactly one** working attachment — either VS Code's reconnected terminal or a
-  fresh attach (cheap and idempotent). Recorded in `workspaceState` as `{ file, jobId, terminalName }`.
+  fresh attach (cheap and idempotent). Recorded in `workspaceState` as
+  `{ file, jobId, terminalName, position }`, where `position` is the tab's group, its index and the
+  group's tab count. The fresh attach happens in the background, in the old group, without taking
+  focus. A record is dropped instead when its file no longer points at the job, the supervisor no
+  longer lists the job, or another window is attached to it. A terminal that closes with
+  `TerminalExitReason.Shutdown` **MUST** keep its record: the window is closing, not the tab (#8).
   *Verified (S-2, VS Code 1.133.0):* an editor-area terminal created per R-120 **does** survive
   `reloadWindow` — the same OS process (`processId` byte-identical across three extension-host
   transitions, corroborated outside VS Code against the process table), reachable through
@@ -482,7 +487,10 @@ The requirement the whole idea rests on, stated exhaustively.
   for an unrelated one) but **MUST** be treated as **eventually consistent**: it was absent at t+0 after
   a reopen and present by t+3 s, so the check **MUST** be driven by `window.onDidChangeTerminalState`
   with a timeout, never sampled once. Falling back is cheap and safe — `claude attach` is an idempotent
-  client (S-1), and at worst it evicts a stale client of the same job.
+  client (S-1), and at worst it evicts a stale client of the same job. Only a *known plain shell*
+  (`pwsh`, `bash`, …) fails the check: an unknown value or none at all is not evidence, and the terminal
+  is kept. `Terminal.shellIntegration` **MUST NOT** be used: after a reload or reopen it is present on
+  live `claude attach` terminals too ✅ (S-12).
 - R-134d **Reconcile; do not assume the window is empty.** At activation the window may hold editor-area
   terminals the extension did not create in this session, from two distinct causes. *Verified (S-2):*
   reload and reopen are **different mechanisms** — a graceful `closeWindow` kills the attach client
@@ -492,7 +500,11 @@ The requirement the whole idea rests on, stated exhaustively.
   second one for the same job. Separately, after abnormally terminated windows, activations saw up to
   **two** extra editor-area terminals named `pwsh` with default-profile `creationOptions` that the
   extension never created; these **MUST** be ignored (the name test suffices) and **MUST NOT** be
-  disposed, since the extension does not own them.
+  disposed, since the extension does not own them. *Exception (S-12, #8):* when VS Code cannot reconnect
+  an attach terminal it puts a default-profile shell in **our** tab, and that shell has renamed itself
+  before the extension runs. It is recognised by place: a terminal tab at a lost record's exact group
+  and index, in a group with the recorded number of tabs, whose label belongs to no attachment. That tab
+  is closed once its session is attached again. If any part of the test fails it is left alone.
 - R-135 After a reboot, jobs are stopped but their rows remain resumable 📄. Render as `stopped`
   (neutral, not an error); attach **MUST** revive.
 - R-136 A job reaped after ~1 h idle 📄 has no `pid` in `--json`. This is **normal** and **MUST NOT**

@@ -33,6 +33,11 @@ All notable changes to this extension are documented here, per
 
 ### Fixed
 
+- **Session tabs come back after VS Code restarts** (#8). When VS Code could not reconnect them, for
+  example after a crash or an update restart, they came back as empty shells and the session was
+  forgotten. Now each session that was open is attached again in its old editor group, without taking
+  focus, and the empty shell is closed. This also works with
+  `terminal.integrated.enablePersistentSessions` off.
 - **Restart Session on a terminal's menu restarts that terminal's session** (#3). With another
   `.session` file open in the active editor tab, it asked to restart that file's session instead. Detach
   and Restart also no longer pick a session for you when the terminal you right-clicked has none.

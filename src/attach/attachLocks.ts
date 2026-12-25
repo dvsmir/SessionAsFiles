@@ -8,6 +8,7 @@
  * other. A missing, stale or unreadable note therefore degrades to silence, never to an error.
  */
 
+import { rmSync } from 'fs';
 import * as vscode from 'vscode';
 
 import type { Logger } from '../log';
@@ -22,6 +23,16 @@ export type AttachLock = {
 
 const HEARTBEAT_MS = 5_000;
 const STALE_MS = 20_000;
+
+/** Is there a process with this pid? Signal 0 only asks. Anything but "no such process" counts as yes. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
 
 export class AttachLocks implements vscode.Disposable {
   private readonly held = new Map<string, AttachLock>();
@@ -45,10 +56,38 @@ export class AttachLocks implements vscode.Disposable {
       if (typeof lock?.heartbeatAt !== 'number' || Date.now() - lock.heartbeatAt > STALE_MS) {
         return undefined;
       }
-      return lock.owner === this.owner ? undefined : lock;
+      // A window that was killed cannot take its note back, and right after a restart the note is
+      // still fresh. Its extension host is gone, so nobody is attached (#8).
+      return lock.owner === this.owner || !isRunning(lock.owner) ? undefined : lock;
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * {@link peek}, for a caller that would rather wait than ask the user: is another window *really*
+   * attached? A live holder rewrites its note every few seconds, so a note that does not change was
+   * left behind — by a window still closing, or one whose pid another process has since taken. Such a
+   * note is removed.
+   */
+  async isHeldElsewhere(jobId: string): Promise<boolean> {
+    const first = await this.peek(jobId);
+    if (!first) {
+      return false;
+    }
+    const deadline = Date.now() + HEARTBEAT_MS + 2_000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const now = await this.peek(jobId);
+      if (!now) {
+        return false;
+      }
+      if (now.heartbeatAt !== first.heartbeatAt) {
+        return true;
+      }
+    }
+    await this.remove(jobId);
+    return false;
   }
 
   async claim(jobId: string, terminalName: string): Promise<void> {
@@ -59,11 +98,29 @@ export class AttachLocks implements vscode.Disposable {
   }
 
   async release(jobId: string): Promise<void> {
+    this.forget(jobId);
+    await this.remove(jobId);
+  }
+
+  /** {@link release} for a closing window, where an asynchronous delete never gets to run. */
+  releaseNow(jobId: string): void {
+    this.forget(jobId);
+    try {
+      rmSync(this.fileFor(jobId).fsPath, { force: true });
+    } catch (error) {
+      this.log.debug(`could not remove attach lock for ${jobId} (ignored): ${String(error)}`);
+    }
+  }
+
+  private forget(jobId: string): void {
     this.held.delete(jobId);
     if (this.held.size === 0 && this.timer) {
       clearInterval(this.timer);
       this.timer = undefined;
     }
+  }
+
+  private async remove(jobId: string): Promise<void> {
     try {
       await vscode.workspace.fs.delete(this.fileFor(jobId));
     } catch {
@@ -102,7 +159,7 @@ export class AttachLocks implements vscode.Disposable {
     }
     // Best effort on shutdown; a leftover note goes stale in 20 s anyway.
     for (const jobId of [...this.held.keys()]) {
-      void this.release(jobId);
+      this.releaseNow(jobId);
     }
   }
 }
