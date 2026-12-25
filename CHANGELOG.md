@@ -24,6 +24,9 @@ All notable changes to this extension are documented here, per
 
 ### Fixed
 
+- **Restart Session on a terminal's menu restarts that terminal's session** (#3). With another
+  `.session` file open in the active editor tab, it asked to restart that file's session instead. Detach
+  and Restart also no longer pick a session for you when the terminal you right-clicked has none.
 - **A folder Claude Code has not trusted yet gets its own message, and a one-click way out** (#1).
   Before, opening a `.session` file there showed a generic `DISPATCH_FAILED`, and the cause was only
   in the log. Now the editor says *Claude Code does not trust \<folder\> yet*, shows what the CLI

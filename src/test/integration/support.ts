@@ -5,11 +5,13 @@
  */
 
 import { spawn } from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { resolveClaude, type ResolvedCli } from '../../claude/resolve';
 import { Logger } from '../../log';
-import { parseAgentRows, type AgentRow } from '../../core/rows';
+import { findDispatchedRow, parseAgentRows, type AgentRow } from '../../core/rows';
 
 export const EXTENSION_ID = 'session-files.session-files';
 
@@ -130,4 +132,29 @@ export function terminalTab(name: string): vscode.Tab | undefined {
     }
   }
   return undefined;
+}
+
+export type ShellJob = { id: string; name: string; fileUri: vscode.Uri };
+
+/**
+ * Starts a bounded `--exec` shell job (real supervisor, zero token cost, cli-contract §3) and binds a
+ * new `.session` file to it by hand. The caller removes the job with {@link removeJobs}.
+ */
+export async function startShellJob(prefix: string, seconds = 300): Promise<ShellJob> {
+  const root = workspaceRoot();
+  const name = `${prefix}-${Date.now().toString(36)}`;
+  const dispatchTime = Date.now();
+  const command = `i=0; while [ $i -lt ${seconds} ]; do echo tick; sleep 1; i=$((i+1)); done`;
+  const result = await run(['--bg', '--name', name, '--exec', command]);
+  if (result.code !== 0) {
+    throw new Error(`dispatch failed: ${result.stderr.trim()}`);
+  }
+  const row = await waitFor(
+    `the --exec job "${name}" to appear in agents --json`,
+    async () => findDispatchedRow(await rows(), { cwd: root, name, dispatchTime }),
+    { timeoutMs: 60_000, intervalMs: 1_000 },
+  );
+  const fileUri = vscode.Uri.file(path.join(root, `${name}.session`));
+  fs.writeFileSync(fileUri.fsPath, `${row.id}\n`, 'utf8');
+  return { id: row.id, name, fileUri };
 }

@@ -849,7 +849,8 @@ Every failure has a code, a message, a primary action, and defined degraded beha
 | `sessionFiles.detach` | Detach (leave running) | Tab context, palette (when attached) |
 | `sessionFiles.peekLogs` | Peek Session Output | Tree row, tab context |
 | `sessionFiles.stop` | Stop Session | Tree row, palette |
-| `sessionFiles.restart` | Restart Session | Explorer file context, tab context, palette; tree row (M2) |
+| `sessionFiles.restart` | Restart Session | Explorer file context, palette; tree row (M2) |
+| `sessionFiles.restartAttached` | Restart Session | Tab context only: the right-clicked terminal decides the target, never the active editor tab |
 | `sessionFiles.deleteSession` | Delete Session… | Tree row |
 | `sessionFiles.recover` | Recover Session… | Tree row (dangling only) |
 | `sessionFiles.importOrphan` | Import Session to File… | Tree row (orphan only) |

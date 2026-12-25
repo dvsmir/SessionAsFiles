@@ -1,7 +1,8 @@
 /**
- * Command wiring. Every command resolves its target the same way — argument, then the active tab, then
- * the active terminal, then a quick pick — because the same command is reached from the Explorer
- * context menu, the palette, and the terminal tab, and only the first of those passes a URI.
+ * Command wiring. A command resolves its target as argument, then the active tab, then the active
+ * terminal, then a quick pick — because the same command is reached from the Explorer context menu and
+ * the palette, and only the first of those passes a URI. The terminal's own menu is the exception: its
+ * commands ask the terminal first and never the editor tab (`resolveAttachment`).
  *
  * Note the terminal case: `TabInputTerminal` exposes *no* properties (V-5), so an attached tab cannot
  * be mapped back to its file through the tab API at all. `window.activeTerminal` plus the attachment
@@ -51,6 +52,18 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
       }
     });
 
+  const restart = async (entry: SessionEntry | undefined): Promise<void> => {
+    if (!entry) {
+      return;
+    }
+    try {
+      await lifecycle.restart(entry);
+    } finally {
+      // Also after a failure: a respawn that lost the job should show on the file as dangling.
+      poller.trigger('restart');
+    }
+  };
+
   return [
     // Internal (not in the manifest): a notification's remedy button (R-504). The argument is
     // re-validated, because any caller can execute a command — and its folder is held to the same
@@ -88,7 +101,11 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
     }),
 
     register('sessionFiles.detach', async (arg) => {
-      const attachment = await resolveAttachment(deps, arg);
+      const attachment = await resolveAttachment(
+        deps,
+        arg,
+        vscode.l10n.t('Which attached session should be detached?'),
+      );
       if (!attachment) {
         return;
       }
@@ -115,14 +132,19 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
     }),
 
     register('sessionFiles.restart', async (arg) => {
-      const entry = await resolveTarget(deps, arg);
-      if (entry) {
-        try {
-          await lifecycle.restart(entry);
-        } finally {
-          // Also after a failure: a respawn that lost the job should show on the file as dangling.
-          poller.trigger('restart');
-        }
+      await restart(await resolveTarget(deps, arg));
+    }),
+
+    // The terminal menu's Restart. A command of its own because `sessionFiles.restart` asks the active
+    // editor tab first, and the terminal that was right-clicked need not be it (#3).
+    register('sessionFiles.restartAttached', async (arg) => {
+      const attachment = await resolveAttachment(
+        deps,
+        arg,
+        vscode.l10n.t('Which attached session should be restarted?'),
+      );
+      if (attachment) {
+        await restart(await deps.registry.refresh(attachment.fileUri));
       }
     }),
 
@@ -261,6 +283,11 @@ function asUri(arg: unknown): vscode.Uri | undefined {
   return undefined;
 }
 
+/** A terminal passed as a command argument, by identity: only a live `Terminal` of this window counts. */
+function asTerminal(arg: unknown): vscode.Terminal | undefined {
+  return vscode.window.terminals.find((terminal) => terminal === arg);
+}
+
 async function resolveTarget(deps: CommandDeps, arg: unknown): Promise<SessionEntry | undefined> {
   const { registry, attachments } = deps;
 
@@ -314,17 +341,32 @@ async function pickEntry(
 }
 
 /**
- * Detach targets, in the order the command can be reached: an explicit `.session` URI (Explorer, or a
- * caller passing one), then the focused terminal, then a pick. An explicit URI is never allowed to fall
- * through to the focused terminal — detaching a session the user did not name would be a silent
- * mis-hit, and a no-op is the safer answer.
+ * The attached session a terminal-menu command acts on (Detach, Restart): an explicit `.session` URI
+ * (a caller passing one), then the terminal the menu was opened on, then the active terminal, then a
+ * pick. The active *editor tab* is never consulted: it can show a different session (#3).
+ *
+ * An explicit target is never allowed to fall through to another one — acting on a session the user
+ * did not name would be a silent mis-hit, and a no-op is the safer answer.
  */
-async function resolveAttachment(deps: CommandDeps, arg: unknown) {
+async function resolveAttachment(deps: CommandDeps, arg: unknown, pickPrompt: string) {
   const { attachments } = deps;
 
   const uri = asUri(arg);
   if (uri?.fsPath.toLowerCase().endsWith('.session')) {
     return attachments.attachmentForFile(uri);
+  }
+
+  // VS Code passes the right-clicked terminal to `terminal/context` commands. That is undocumented, so
+  // nothing depends on it: without it the active terminal decides.
+  const clicked = asTerminal(arg);
+  if (clicked) {
+    const attachment = attachments.attachmentForTerminal(clicked);
+    if (!attachment) {
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t('No session is attached in the terminal "{0}".', clicked.name),
+      );
+    }
+    return attachment;
   }
 
   const terminal = vscode.window.activeTerminal;
@@ -334,10 +376,10 @@ async function resolveAttachment(deps: CommandDeps, arg: unknown) {
       return attachment;
     }
   }
-  return await pickAttachment(attachments);
+  return await pickAttachment(attachments, pickPrompt);
 }
 
-async function pickAttachment(attachments: AttachmentManager) {
+async function pickAttachment(attachments: AttachmentManager, placeHolder: string) {
   const open = attachments.attachments();
   if (open.length === 0) {
     void vscode.window.showInformationMessage(vscode.l10n.t('No sessions are attached in this window.'));
@@ -352,7 +394,7 @@ async function pickAttachment(attachments: AttachmentManager) {
       description: attachment.jobId,
       attachment,
     })),
-    { placeHolder: vscode.l10n.t('Which attached session should be detached?') },
+    { placeHolder },
   );
   return picked?.attachment;
 }

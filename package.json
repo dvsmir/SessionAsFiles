@@ -82,6 +82,11 @@
         "category": "%category%"
       },
       {
+        "command": "sessionFiles.restartAttached",
+        "title": "%cmd.restart%",
+        "category": "%category%"
+      },
+      {
         "command": "sessionFiles.deleteSession",
         "title": "%cmd.deleteSession%",
         "category": "%category%"
@@ -162,7 +167,7 @@
           "group": "navigation@50"
         },
         {
-          "command": "sessionFiles.restart",
+          "command": "sessionFiles.restartAttached",
           "when": "sessionFiles.hasAttachments",
           "group": "navigation@51"
         }
@@ -174,6 +179,10 @@
         },
         {
           "command": "sessionFiles.revealFile",
+          "when": "false"
+        },
+        {
+          "command": "sessionFiles.restartAttached",
           "when": "false"
         },
         {
