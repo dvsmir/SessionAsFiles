@@ -125,7 +125,7 @@ export function toHostPath(mounts: readonly Mount[], guestPath: string): string 
 }
 
 /**
- * One call that reads everything a poll needs: the listing, and for each job the three Tier 2 facts the
+ * One call that reads everything a poll needs: the listing, and for each job the Tier 2 facts the
  * host reads from `~/.claude/jobs` directly. A constant script, run by the sandbox's own shell: nothing
  * is ever interpolated into it (R-610). Without `jq` the details are simply missing.
  */
@@ -133,21 +133,26 @@ const DETAILS_MARK = '#session-files-details';
 export const LISTING_SCRIPT = [
   'claude agents --json --all || exit $?',
   `printf '\\n${DETAILS_MARK}\\n'`,
-  `jq -c '{id: .daemonShort, needs, detail, interrupted: (.reapedMidWorkAt != null)}' "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/jobs/*/state.json 2>/dev/null`,
+  `jq -c '{id: .daemonShort, needs, turnEnded: (.needsAsk != null), detail, interrupted: (.reapedMidWorkAt != null)}' "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/jobs/*/state.json 2>/dev/null`,
   'exit 0',
 ].join('; ');
 
 /** The output of {@link LISTING_SCRIPT} as rows that look like the host's: references and host paths. */
 export function parseSandboxRows(sandbox: string, mounts: readonly Mount[], stdout: string): AgentRow[] {
   const [listing = '', details = ''] = stdout.split(DETAILS_MARK);
-  const facts = new Map<string, { needs?: string; detail?: string; interrupted: boolean }>();
+  const facts = new Map<string, { needs?: string; turnEnded: boolean; detail?: string; interrupted: boolean }>();
   for (const line of details.split('\n')) {
     try {
       const raw = JSON.parse(line) as Record<string, unknown>;
       const text = (value: unknown): string | undefined =>
         typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
       if (typeof raw.id === 'string') {
-        facts.set(raw.id, { needs: text(raw.needs), detail: text(raw.detail), interrupted: raw.interrupted === true });
+        facts.set(raw.id, {
+          needs: text(raw.needs),
+          turnEnded: raw.turnEnded === true,
+          detail: text(raw.detail),
+          interrupted: raw.interrupted === true,
+        });
       }
     } catch {
       // Tier 2: a line that cannot be read is a detail that is not shown.

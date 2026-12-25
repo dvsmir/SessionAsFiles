@@ -184,22 +184,22 @@ derive(row: AgentRow | undefined, facts: { hasTranscript: boolean; everPrompted:
 Unit-tested across the full cross-product `state × status × pid-presence × waitingFor-presence ×
 hasTranscript × everPrompted`, including unknown future enum values → `unknown` rendered neutrally
 (R-713). `needs` is the optional Tier 2 string; it may only *promote* to NEEDS_INPUT, never demote.
+With `needsAsk` beside it, the turn is over and the text asks about next steps: that is DONE (S-17).
 
-Three non-obvious rules, all forced by measurement (S-10):
+Three non-obvious rules, forced by measurement (S-10):
 
 - `state=blocked ∧ pid ∧ !everPrompted` → **AWAITING_FIRST**, not NEEDS_INPUT. The CLI groups a
   never-prompted session under `blocked`, and an alarm on every new session is noise (R-302). Note the
   discriminator is *our own* `everPrompted`, corroborated by `!hasTranscript` — `--json` has no field for
   it.
-- `state=blocked ∧ pid` with no positive evidence → **IDLE**, not NEEDS_INPUT (R-305). Background rows
-  carry no `waitingFor` and never `status: 'waiting'` (0 occurrences in 26 snapshots + 15 polls + two full
-  listings), so inferring the yellow badge from `blocked` alone would fire it on every idle session.
+- `state=blocked ∧ pid` with no positive evidence → **IDLE**, not NEEDS_INPUT (R-305). `blocked`
+  alone also stands for finished turns and idle sessions, so it would raise an alarm for each of them.
 - `state=blocked ∧ !pid` → **IDLE**. That is an `--exec` shell job sitting at a prompt, not an agent
   needing anything. In v1 it only ever appears as an orphan row.
 
-`waitingFor`/`status: 'waiting'` are handled because the CLI *does* emit them — on **interactive** rows,
-a different shape entirely. If they ever appear on a background row, `derive` promotes to NEEDS_INPUT and
-the fact is logged once (R-305).
+`status: 'waiting'` with a `waitingFor` means that something has to be submitted: a dialog, a permission or
+a plan (S-17). Older versions of the CLI do not report it for background sessions (S-10); there a `needs`
+text without `needsAsk` is the sign (R-305).
 
 ---
 

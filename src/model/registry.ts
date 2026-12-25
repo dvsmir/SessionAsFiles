@@ -247,8 +247,8 @@ export class SessionRegistry implements vscode.Disposable {
     if (entry.sandbox !== undefined) {
       // Its files are not on this machine; the row brought what they say. The CLI's own words are the
       // only sign of a session that was never prompted.
-      const { state, needs, detail } = entry.row;
-      entry.facts = { ...entry.facts, needs, hasTranscript: !awaitsFirstPrompt(needs) };
+      const { state, needs, turnEnded, detail } = entry.row;
+      entry.facts = { ...entry.facts, needs, turnEnded, hasTranscript: !awaitsFirstPrompt(needs) };
       entry.detail = state === 'blocked' ? detail : undefined;
       this.recomputeQuietly(entry);
       return;
@@ -262,7 +262,7 @@ export class SessionRegistry implements vscode.Disposable {
     }
     if (entry.row.state === 'blocked') {
       const state = await this.tier2.jobState(entry.row.id);
-      entry.facts = { ...entry.facts, needs: state?.needs };
+      entry.facts = { ...entry.facts, needs: state?.needs, turnEnded: state?.turnEnded };
       entry.detail = state?.detail;
     } else {
       entry.detail = undefined;

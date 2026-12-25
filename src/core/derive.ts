@@ -38,6 +38,8 @@ export type Facts = {
   everPrompted: boolean;
   /** `state.json`'s advisory `needs` string. Tier 2: may only promote to needs-input (R-305). */
   needs?: string;
+  /** The turn is over and `needs` only asks what to do next (`needsAsk` in `state.json`, S-17). */
+  turnEnded?: boolean;
 };
 
 export type Derived = {
@@ -47,9 +49,8 @@ export type Derived = {
   /** What produced a `needs-input`, so the reason can be shown and Tier 1 evidence logged once. */
   evidence?: 'row-status' | 'row-waiting-for' | 'state-json-needs';
   /**
-   * True when the row itself carried `status: 'waiting'` or `waitingFor` — never observed on a
-   * background row. The caller logs the first occurrence once at debug level so R-305's undetermined
-   * case can be closed from real usage instead of another spike.
+   * True when the row itself carried `status: 'waiting'` or `waitingFor`. The caller logs the first
+   * occurrence at debug level (R-305).
    */
   tier1Evidence: boolean;
 };
@@ -118,12 +119,18 @@ export function awaitsFirstPrompt(needs: string | undefined): boolean {
 }
 
 function deriveBlocked(row: AgentRow, facts: Facts, parked: boolean): Derived {
-  // Tier 1 evidence: forward-compatible and currently never emitted on background rows.
+  // Tier 1 evidence: a dialog, a permission or a plan is on the screen (S-17).
   if (row.status === 'waiting') {
     return { state: 'needs-input', parked, evidence: 'row-status', tier1Evidence: true };
   }
   if (row.waitingFor && row.waitingFor.trim() !== '') {
     return { state: 'needs-input', parked, evidence: 'row-waiting-for', tier1Evidence: true };
+  }
+
+  // Finished work whose last message asks about next steps. Nothing is held up. Before the check for a
+  // missing process, because parking does not change a state (R-136).
+  if (facts.turnEnded) {
+    return { state: 'done', parked, tier1Evidence: false };
   }
 
   // No `pid` on a blocked row means an `--exec` shell job sitting at a prompt, not an agent that

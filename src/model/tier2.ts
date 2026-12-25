@@ -15,6 +15,8 @@ import type { Logger } from '../log';
 export type JobStateFile = {
   /** Advisory "what this job is waiting for" text. May only ever promote to needs-input (R-305). */
   needs?: string;
+  /** `needs` is a question about next steps, asked at the end of a turn (S-17). */
+  turnEnded: boolean;
   /** Free-form progress text for the tooltip (R-711). */
   detail?: string;
   sessionId?: string;
@@ -46,6 +48,7 @@ export class Tier2 {
       };
       return {
         needs: text('needs') ?? text('waitingFor') ?? text('blockedOn'),
+        turnEnded: value.needsAsk != null,
         detail: text('detail') ?? text('summary') ?? text('lastMessage'),
         sessionId: text('sessionId') ?? text('conversationId'),
         updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : undefined,

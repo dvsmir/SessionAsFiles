@@ -70,10 +70,23 @@ test('blocked + no pid is an --exec job idling at a prompt, not a warning', () =
   assert.equal(derived.evidence, undefined, 'a parked blocked row must not consume Tier 2 evidence');
 });
 
+test('a question about next steps is an ending, unless something has to be submitted (R-305)', () => {
+  const facts: Facts = { hasTranscript: true, everPrompted: false, needs: 'Commit this?', turnEnded: true };
+  const row = { ...base, state: 'blocked', pid: 4321 };
+  // `busy`: a background task, such as a dev server, still runs.
+  for (const status of ['idle', 'busy', undefined]) {
+    assert.equal(derive({ ...row, status }, facts, true).state, 'done', status);
+  }
+  assert.equal(derive({ ...row, pid: undefined }, facts, true).state, 'done', 'parking changes nothing (R-136)');
+  for (const waitingFor of ['input needed', 'permission prompt']) {
+    assert.equal(derive({ ...row, status: 'waiting', waitingFor }, facts, true).state, 'needs-input');
+  }
+});
+
 test('blocked + pid: the discriminators, in priority order', () => {
   const row = { ...base, state: 'blocked', pid: 4321 };
 
-  // Tier 1 first: never observed on background rows today, so it must be honoured if it ever appears.
+  // Tier 1 first: something has to be submitted (S-17).
   const byStatus = derive({ ...row, status: 'waiting' }, FACT_SETS[0], true);
   assert.equal(byStatus.state, 'needs-input');
   assert.equal(byStatus.evidence, 'row-status');

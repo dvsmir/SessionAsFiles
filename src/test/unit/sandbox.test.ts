@@ -119,12 +119,14 @@ test('rows read from a sandbox carry its name, host paths and their details', ()
     'box',
     WINDOWS,
     `${listing}\n\n#session-files-details\n` +
-      '{"id":"deadbeef","needs":"Tea or coffee?","detail":null,"interrupted":false}\n' +
+      '{"id":"deadbeef","needs":"Tea or coffee?","turnEnded":true,"detail":null,"interrupted":false}\n' +
       'garbage\n{"id":"cafebabe","needs":null,"detail":"","interrupted":true}\n',
   );
   assert.equal(rows[0]?.id, 'box/deadbeef');
   assert.equal(rows[0]?.cwd, 'D:\\Projects\\App');
   assert.equal(rows[0]?.needs, 'Tea or coffee?');
+  assert.equal(rows[0]?.turnEnded, true);
+  assert.equal(rows[1]?.turnEnded, false);
   assert.equal(rows[1]?.interrupted, true);
   assert.equal(findRowById(rows, 'box/deadbeef'), rows[0]);
   assert.equal(findRowById(rows, 'box/deadbe'), rows[0]);

@@ -219,7 +219,7 @@ type AgentRow = {
   startedAt: number          // epoch MILLISECONDS, not ISO — and it mutates once (see below)
   state: 'working' | 'blocked' | 'done' | 'failed' | 'stopped'
   pid?: number               // absent on template:"exec" jobs, and for ~2 s after dispatch
-  status?: 'idle' | 'busy'   // co-present with pid; never 'waiting'
+  status?: 'idle' | 'busy' | 'waiting'   // co-present with pid; 'waiting' since S-17
 }
 ```
 
@@ -234,11 +234,11 @@ in-band proxy for "this is a real agent session, not a shell job".
 | `sessionId` | ✅ **present on every background row** — new | The conversation UUID, free. **Deletes R-202's recovery machinery** |
 | `kind` | ✅ `background` / `interactive`; `--exec` jobs are `background` | Filter to `background` |
 | `state` | ✅ always present on background rows | **Authoritative.** Unknown value → `unknown`, neutral render (R-713) |
-| `status` | ✅ optional — `idle \| busy` only | `waiting` was never observed; do not branch on it |
+| `status` | ✅ optional — `idle \| busy \| waiting` | `waiting`: something has to be submitted (**S-17**, 2.1.358). Older versions never report it (S-10) |
 | `pid` | ✅ optional | Liveness hint (R-303, B-7) **and** the exec-vs-agent proxy above |
 | `startedAt` | ✅ **number (epoch ms)** | One-shot `>=` discovery filter only — never an identity or diff key |
 | `cwd`, `name` | ✅ | Binding match (§4), grouping |
-| `waitingFor` | ❌ **does not exist** | Removed. Any tooltip that promised it must come from `state.json` or be dropped |
+| `waitingFor` | ✅ optional, with `status: waiting` | `input needed` or `permission prompt` (**S-17**, 2.1.358). Did not exist in older versions (S-10) |
 | *summary / last message* | ✅ absent | Row detail must come from `state.json.detail` (§8), not from `logs` (S-7) |
 
 **Three hazards, each of which would have produced a silent bug:**
@@ -262,6 +262,10 @@ source). The practical consequence: **`--json` exposes nothing that separates "a
 exists only in `state.json`. Best in-band approximation:
 `state === 'blocked' && status === 'idle' && pid != null`, which separates agent sessions awaiting input
 from exited `--exec` jobs but cannot identify the *first* prompt specifically.
+
+**Since then** ✅ (**S-17**, 2.1.358): a background row has `status: 'waiting'` and a `waitingFor` (`input needed`,
+`permission prompt`) while a dialog, a permission or a plan waits. A turn that ended with a question about next
+steps is `blocked` or `done` without them, and its text is `needsAsk` in `state.json`.
 
 **Scoping:** `--cwd <p>` is a **case-insensitive, segment-aware descendant match** ✅ — a parent or
 grandparent path returns all jobs beneath it; `…\Projects\Session` returns 0 against a job in

@@ -6,6 +6,13 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-25
+
+### Fixed
+
+- A session that finished its task and only asks about next steps counts as finished (🟢). It was shown as
+  waiting for an answer, with a notification. A question dialog, a permission and a plan to approve still are.
+
 ## [0.3.0] — 2026-12-25
 
 ### Added

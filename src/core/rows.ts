@@ -29,12 +29,11 @@ export type AgentRow = {
   state?: KnownJobState | string;
   /** Optional liveness hint, and the only in-band proxy for "real agent session" vs `--exec` job. */
   pid?: number;
-  /** Optional, co-present with `pid`. `waiting` has never been observed on a background row. */
+  /** Optional, co-present with `pid`. `waiting` while something has to be submitted (S-17). */
   status?: string;
   /**
-   * Forward compatibility only: background rows do not carry this field (0 occurrences in 26
-   * snapshots + 15 polls + 2 listings). Kept so that if the CLI ever starts emitting it, R-305's
-   * yellow badge lights up without a code change.
+   * What has to be submitted: `input needed`, `permission prompt` (S-17). Older versions of the CLI do
+   * not report it for background sessions (S-10).
    */
   waitingFor?: string;
   /**
@@ -42,6 +41,7 @@ export type AgentRow = {
    * is not on this machine (see core/sandbox). `interrupted`: its process was ended from outside.
    */
   needs?: string;
+  turnEnded?: boolean;
   detail?: string;
   interrupted?: boolean;
 };
