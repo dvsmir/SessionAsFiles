@@ -24,6 +24,7 @@ import * as vscode from 'vscode';
 
 import { config } from '../config';
 import type { DerivedState } from '../core/derive';
+import { clipQuote } from '../core/peek';
 import {
   announces,
   coalesce,
@@ -214,39 +215,49 @@ export class AttentionTracker implements vscode.Disposable {
   }
 
   private async toast({ item, kind }: Announcement<Subject>): Promise<void> {
-    const attach = vscode.l10n.t('Attach');
-    const peek = vscode.l10n.t('Peek');
-    const mute = vscode.l10n.t('Mute this session');
+    // R-331: the message says who is waiting and for what, and each action names what happens. The first
+    // one is the primary button: for a failure that is the output, because it says why.
+    const mute = vscode.l10n.t("Don't notify for this session");
+    let open = vscode.l10n.t('Open');
+    let show = vscode.l10n.t('Show output');
 
     let choice: string | undefined;
     switch (kind) {
       case 'needs-input': {
+        open = vscode.l10n.t('Answer');
+        show = vscode.l10n.t('Show question');
+        // Quoted, so it reads as the session's words. A question is not a fault: no warning icon.
         const message = item.needs
-          ? vscode.l10n.t('{0} needs your input: {1}', item.label, item.needs)
-          : vscode.l10n.t('{0} needs your input', item.label);
-        choice = await vscode.window.showWarningMessage(message, attach, peek, mute);
+          ? vscode.l10n.t('Claude Code session "{0}" is waiting for your answer: “{1}”', item.label, clipQuote(item.needs))
+          : vscode.l10n.t('Claude Code session "{0}" is waiting for your answer.', item.label);
+        choice = await vscode.window.showInformationMessage(message, open, show, mute);
         break;
       }
       case 'done':
         choice = await vscode.window.showInformationMessage(
-          vscode.l10n.t('{0} finished', item.label),
-          attach,
-          peek,
+          vscode.l10n.t('Claude Code session "{0}" finished.', item.label),
+          open,
+          show,
           mute,
         );
         break;
       case 'failed':
-        choice = await vscode.window.showErrorMessage(vscode.l10n.t('{0} failed', item.label), attach, peek, mute);
+        choice = await vscode.window.showErrorMessage(
+          vscode.l10n.t('Claude Code session "{0}" failed.', item.label),
+          show,
+          open,
+          mute,
+        );
         break;
     }
     this.log.info(`notified: ${item.label} ${kind}${choice ? ` → ${choice}` : ''}`);
 
     switch (choice) {
-      case attach:
+      case open:
         // Opening makes its terminal the active one, which marks it seen (R-307).
         await vscode.commands.executeCommand('sessionFiles.open', item.uri);
         return;
-      case peek:
+      case show:
         await vscode.commands.executeCommand('sessionFiles.peekLogs', item.uri);
         return;
       case mute:
@@ -258,28 +269,41 @@ export class AttentionTracker implements vscode.Disposable {
   private async summaryToast(batch: Announcement<Subject>[]): Promise<void> {
     const counts = countKinds(batch);
     const parts: string[] = [];
+    // The first part names what is counted; the ones after it lean on that.
     if (counts['needs-input'] > 0) {
       parts.push(
         counts['needs-input'] === 1
-          ? vscode.l10n.t('1 session needs your input')
-          : vscode.l10n.t('{0} sessions need your input', counts['needs-input']),
+          ? vscode.l10n.t('1 Claude Code session is waiting for your answer')
+          : vscode.l10n.t('{0} Claude Code sessions are waiting for your answer', counts['needs-input']),
       );
     }
     if (counts.done > 0) {
-      parts.push(counts.done === 1 ? vscode.l10n.t('1 finished') : vscode.l10n.t('{0} finished', counts.done));
+      if (parts.length > 0) {
+        parts.push(vscode.l10n.t('{0} finished', counts.done));
+      } else {
+        parts.push(
+          counts.done === 1
+            ? vscode.l10n.t('1 Claude Code session finished')
+            : vscode.l10n.t('{0} Claude Code sessions finished', counts.done),
+        );
+      }
     }
     if (counts.failed > 0) {
-      parts.push(counts.failed === 1 ? vscode.l10n.t('1 failed') : vscode.l10n.t('{0} failed', counts.failed));
+      if (parts.length > 0) {
+        parts.push(vscode.l10n.t('{0} failed', counts.failed));
+      } else {
+        parts.push(
+          counts.failed === 1
+            ? vscode.l10n.t('1 Claude Code session failed')
+            : vscode.l10n.t('{0} Claude Code sessions failed', counts.failed),
+        );
+      }
     }
     const message = parts.join(' · ');
     const show = vscode.l10n.t('Show sessions');
     this.log.info(`notified (summary): ${message}`);
 
-    const choice =
-      counts['needs-input'] > 0
-        ? await vscode.window.showWarningMessage(message, show)
-        : await vscode.window.showInformationMessage(message, show);
-    if (choice === show) {
+    if ((await vscode.window.showInformationMessage(message, show)) === show) {
       await vscode.commands.executeCommand('sessionFiles.showSessions');
     }
   }
@@ -288,7 +312,7 @@ export class AttentionTracker implements vscode.Disposable {
     this.muted[item.key] = item.id ?? '*';
     await this.persist();
     void vscode.window.setStatusBarMessage(
-      vscode.l10n.t('Notifications for {0} are muted until it is bound to a new session.', item.label),
+      vscode.l10n.t('No more notifications for "{0}" until a new session starts from this file.', item.label),
       5000,
     );
   }

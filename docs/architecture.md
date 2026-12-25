@@ -264,8 +264,8 @@ explicit invalidation (post-dispatch, post-stop) ──────────�
   nor treated as a previous state, which is what stops the first poll after activation and every
   window reload from re-announcing (R-333). Suppressed while the session's terminal is the active one
   in a focused window (R-330). One poll's worth of transitions is batched (250 ms) and `coalesce`
-  collapses more than two toasts in five seconds into one summary (R-332). Mute is per file, keyed to
-  the bound job id, so a rebind lifts it (R-331).
+  collapses more than two toasts in five seconds into one summary (R-332). *Don't notify
+  for this session* is per file, keyed to the bound job id, so a rebind lifts it (R-331).
 
 ---
 

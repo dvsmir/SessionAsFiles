@@ -22,6 +22,15 @@ All notable changes to this extension are documented here, per
   - a session that started but could not be matched to its file: run `claude agents --cwd <folder>`;
   - a session that failed right after starting: run `claude logs <id>`.
 
+### Changed
+
+- **Notifications say who is asking and what each button does** (#7). A question now reads *Claude Code
+  session "MyApp" is waiting for your answer: “…”*, with **Answer**, **Show question** and **Don't notify
+  for this session** in place of Attach, Peek and Mute this session. It has an information icon, not a
+  warning one. After a failure, **Show output** comes first.
+- **Peek Session Output opens at the newest output, as plain text.** Terminal colour and cursor codes are
+  removed. For a session that is waiting for you, it ends with the whole question.
+
 ### Fixed
 
 - **Restart Session on a terminal's menu restarts that terminal's session** (#3). With another

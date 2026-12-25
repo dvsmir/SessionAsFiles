@@ -14,6 +14,7 @@ import * as vscode from 'vscode';
 import { config } from '../config';
 import { SessionError } from '../errors';
 import { sanitiseJobName } from '../core/names';
+import { stripTerminal } from '../core/peek';
 import { respawnKeepingViewer } from '../core/restart';
 import { findRowById, type AgentRow } from '../core/rows';
 import type { ClaudeCli } from '../claude/cli';
@@ -217,21 +218,33 @@ export class Lifecycle {
     }
   }
 
-  /** R-402: an explicit, user-initiated read. ~800 ms per call, so it is never on a timer. */
+  /**
+   * R-402: an explicit, user-initiated read. ~800 ms per call, so it is never on a timer.
+   *
+   * The newest output is at the end, so that is where the document opens. A waiting session's question
+   * is repeated there in full: a notification cuts it, and `claude logs` has nothing to show for a
+   * session whose process was parked.
+   */
   async peekLogs(entry: SessionEntry): Promise<void> {
     const id = this.requireId(entry);
     const result = await withProgress(vscode.l10n.t('Reading logs for {0}…', entry.label), () =>
       this.cli.logs(id),
     );
-    const text = (result.stdout || result.stderr).trim();
+    const text = stripTerminal(result.stdout || result.stderr);
+    const output =
+      text === '' ? vscode.l10n.t('No log output for session {0}.', id) : `# ${entry.label} (${id})\n\n${text}\n`;
+    const question = entry.derived.state === 'needs-input' ? entry.facts.needs : undefined;
     const document = await vscode.workspace.openTextDocument({
-      content:
-        text === ''
-          ? vscode.l10n.t('No log output for session {0}.', id)
-          : `# ${entry.label} (${id})\n\n${text}\n`,
+      content: question ? `${output}\n${vscode.l10n.t('Waiting for your answer:')}\n${question}\n` : output,
       language: 'log',
     });
-    await vscode.window.showTextDocument(document, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+    const editor = await vscode.window.showTextDocument(document, {
+      preview: true,
+      viewColumn: vscode.ViewColumn.Beside,
+    });
+    const end = document.lineAt(document.lineCount - 1).range.end;
+    editor.selection = new vscode.Selection(end, end);
+    editor.revealRange(new vscode.Range(end, end));
   }
 
   /**

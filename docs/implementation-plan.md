@@ -311,7 +311,7 @@ Scenarios to cover, each mapped to requirement ids:
 | A folder holding `working` + `done` + `idle` | R-301/R-306: folder shows `✓` (the prominent tier outranks the weak one); add a `needs-input` and it shows `!` |
 | `decorations.level: "attention"` | The strict variant: no dot, and folders roll up questions only |
 | `decorations.level: "all"` | Every state's glyph returns, folders show the worst descendant |
-| `working` → `needs-input` between two polls | R-330: one toast with Attach · Peek · Mute; the same session going back to `working` and asking again toasts again |
+| `working` → `needs-input` between two polls | R-330: one toast with Answer · Show question · Don't notify for this session; the same session going back to `working` and asking again toasts again |
 | First poll after activation / after a reload | R-333: **no toast**, whatever state the sessions are in — `dangling` is not a previous state, and the remembered state matches |
 | Three sessions ask within one poll | R-332: one summary toast, not three |
 | Status bar with 3 tracked, 2 working, 1 asking | R-320: `$(sparkle) 3 · $(sync~spin) 2 · 1!`, warning background; drop the question and the background goes |

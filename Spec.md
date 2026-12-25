@@ -766,12 +766,23 @@ status bar — and are complete regardless of whether a badge is shown.
   previous state: `unbound`, `dangling` and `unknown` say
   nothing about the job, so the first poll after activation — which moves every bound file from
   "no row yet" to its real state — announces nothing, and neither does the first sighting of a file.
-- R-331 Actions: Attach · Peek · Mute this session. `notifications: needsInput|all|none` (default
-  `needsInput`: a question is announced, an ending is left to the Explorer badge). A question's toast
-  carries the Tier 2 `needs` text when there is one (*"fix-auth needs your input: permission to run
-  npm"*). Mute is per file and lifts by itself when the file is bound to a different job or deleted.
-- R-332 Coalesce: >2 notifications within 5 s collapse into one summary (*"3 sessions need your
-  input"*) whose action opens the sessions pick.
+- R-331 The message says who is waiting and for what, and each action names what happens (#7).
+  `notifications: needsInput|all|none` (default `needsInput`: a question is announced, an ending is
+  left to the Explorer badge).
+
+  | Kind | Message | Actions, primary first | Icon |
+  | --- | --- | --- | --- |
+  | question | *Claude Code session "fix-auth" is waiting for your answer: “Run npm install?”* | Answer · Show question · Don't notify for this session | information |
+  | done | *Claude Code session "fix-auth" finished.* | Open · Show output · Don't notify for this session | information |
+  | failed | *Claude Code session "fix-auth" failed.* | Show output · Open · Don't notify for this session | error |
+
+  The quoted text is the Tier 2 `needs` text, on one line, cut to 120 characters with `…`; without it
+  the message ends at *your answer.* Answer and Open run `sessionFiles.open`. Show question and Show
+  output run `sessionFiles.peekLogs`, which opens at the newest output and, for a waiting session, ends
+  with the whole question. Don't notify is per file and lifts by itself when the file is bound to a
+  different job or deleted; its confirmation says so.
+- R-332 Coalesce: >2 notifications within 5 s collapse into one summary (*"3 Claude Code sessions
+  are waiting for your answer"*) whose action opens the sessions pick.
 - R-333 Notification state **MUST** survive reload (`workspaceState`), so a reload does not
   re-announce everything: the last informed state per file is what is remembered, and it is pruned
   when files disappear.

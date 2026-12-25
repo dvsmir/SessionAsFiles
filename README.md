@@ -101,7 +101,7 @@ is logged with its argv, cwd, exit code and duration. If something looks wrong, 
 | Explorer badges at two volumes | a weak `●` while a session works · `!` it asked something · `✓` it finished · `✕` it failed |
 | Folder rollup | a collapsed folder shows the most urgent thing inside it: a question beats an ending beats work in progress |
 | Read on view | look at a session — open its terminal, switch to its tab, peek its logs — and its `!`/`✓`/`✕` badge clears until the state changes again. The `●` for running work stays; it is a fact, not news |
-| Notification when a session asks | a toast with Attach · Peek · Mute; never on a reload, never while you are looking at that terminal; bursts collapse into one summary |
+| Notification when a session asks | a toast that names the session and quotes its question, with Answer · Show question · Don't notify for this session; never on a reload, never while you are looking at that terminal; bursts collapse into one summary |
 | Status bar | `$(sparkle) 3 · $(sync~spin) 2 · 1!` — tracked, working, waiting for you. Click for a pick, most urgent first |
 | Stop / restart / delete | `Session: Stop`, `Session: Restart`, `Session: Delete Session` |
 | Restart from the tree or the tab | right-click a `.session` file, or the attached terminal's tab. The process respawns with the same id and conversation and re-reads your Claude settings files. It does **not** get new environment variables — those come from the supervisor, fixed when it started — and the dialog says so. An open viewer is detached and re-attached around it |
