@@ -13,7 +13,7 @@ import { resolveClaude, type ResolvedCli } from '../../claude/resolve';
 import { Logger } from '../../log';
 import { findDispatchedRow, parseAgentRows, type AgentRow } from '../../core/rows';
 
-export const EXTENSION_ID = 'session-files.session-files';
+export const EXTENSION_ID = 'dvsmir.session-files';
 
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 

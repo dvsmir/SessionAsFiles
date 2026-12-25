@@ -6,6 +6,14 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.5.2] — 2026-12-25
+
+### Changed
+
+- First version for the Visual Studio Marketplace. The extension's id is now `dvsmir.session-files`. Uninstall
+  `session-files.session-files` if you installed an earlier `.vsix`, or both will run.
+- The extension has an icon, and the README is written for users. Building and testing moved to `docs/development.md`.
+
 ## [0.5.1] — 2026-12-25
 
 ### Changed
