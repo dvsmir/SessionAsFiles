@@ -6,8 +6,12 @@ All notable changes to this extension are documented here, per
 
 ## [Unreleased]
 
+## [0.5.3] — 2026-12-25
+
 ### Changed
 
+- The README and the description say what the extension is for: AI sessions as files, with Claude Code as the first
+  agent supported.
 - The README is a short introduction. Every feature and setting in detail is in `docs/guide.md`.
 
 ## [0.5.2] — 2026-12-25

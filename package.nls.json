@@ -1,6 +1,6 @@
 {
   "ext.displayName": "Session Files",
-  "ext.description": "Sessions as files for Claude Code — a .session file is a durable handle to a background session. Not affiliated with Anthropic.",
+  "ext.description": "AI sessions as files in your project tree, next to the code they are about. Works with Claude Code. Not affiliated with Anthropic.",
   "editor.displayName": "Session",
   "category": "Sessions",
   "trust.description": "Session Files never runs the Claude Code CLI in an untrusted workspace. Session files still open as text.",
